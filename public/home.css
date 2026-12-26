@@ -541,6 +541,34 @@ body {
 .modal.small .form input { padding: 8px 10px; font-size: 12px; }
 .tbtn.add.sm { padding: 4px 10px; font-size: 11px; }
 
+/* ---------- 版本与更新弹窗：点版本按钮 / 检测升级后弹出，直接升级或看版本说明 ---------- */
+.update-modal { width: 460px; }
+.update-body { padding: 16px 20px 6px; }
+.up-cur { display: flex; align-items: baseline; gap: 9px; margin-bottom: 14px; }
+.up-cur-label { font-size: 12px; color: #8c9bb0; }
+.up-cur b { font-size: 15px; color: #1b5fc4; font-variant-numeric: tabular-nums; }
+.up-src { margin-left: auto; font-size: 11px; color: #94a3b8; }
+.up-state { border: 1px solid #e6ecf5; border-radius: 12px; padding: 14px 16px; background: #fbfcff; }
+.up-state .up-prog-top { font-size: 13px; color: #334155; font-weight: 600; margin-bottom: 8px; }
+.up-state .up-prog-top .ver { color: #1b5fc4; }
+/* 进度条（升级中） */
+.up-prog { height: 10px; border-radius: 6px; background: #e6ecf5; overflow: hidden; margin: 6px 0 4px; }
+.up-prog i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #1f6feb, #5b9bff); transition: width .3s; }
+.up-state .up-prog-sub { font-size: 11px; color: #94a3b8; text-align: right; }
+/* 已是最新 */
+.up-state.latest { border-color: #b7e4cf; background: #f2fbf7; }
+.up-state.latest .up-prog-top { color: #1c7a52; }
+/* 有新版本 */
+.up-state.newver { border-color: #ffd08a; background: #fffaf1; }
+.up-state.newver .up-prog-top { color: #a85b00; }
+.up-log { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #f6f9fe; border: 1px dashed #d5e2f5; font-size: 11.5px; color: #475569; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.up-log b { color: #1b5fc4; }
+/* 升级中：整个状态区 */
+.up-state.busy .up-prog-top { color: #1f6feb; }
+/* 检查失败 */
+.up-state.err { border-color: #f4cfc9; background: #fff6f4; }
+.up-state.err .up-prog-top { color: #c0523f; }
+
 /* 窄一些的桌面：对比卡三段式需要更宽，概览条改两列，主卡独占一行 */
 @media (min-width: 1051px) and (max-width: 1400px) {
   .kpis { grid-template-columns: repeat(2, 1fr); }

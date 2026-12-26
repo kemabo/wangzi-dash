@@ -153,6 +153,112 @@ async function loadUpdateStatus() {
   }
 }
 
+/* ---------- 版本与更新弹窗 ----------
+ * 点页脚版本按钮 / 门店管理「检测版本升级」后弹出：
+ * 直接显示当前版本、是否有新版本、新版本说明，并在窗口内一键升级（含进度），
+ * 不用再去页脚找按钮。升级中窗口持续轮询进度。 */
+let upPollTimer = null;
+
+function updateDialogOpen() {
+  const m = $('updateMask');
+  return !!(m && !m.hidden);
+}
+
+function setUpdateState(cls, topHtml) {
+  const s = $('upState');
+  if (!s) return;
+  s.className = 'up-state ' + cls;
+  s.innerHTML = '<div class="up-prog-top">' + topHtml + '</div>';
+}
+
+/** 把 /api/update/status 的对象渲染进弹窗：升级中 > 有新版本 > 检查失败 > 已是最新 */
+function renderUpdateView(j) {
+  const cur = j.current && j.current.version ? ('v' + j.current.version) : '—';
+  $('upCurVer').textContent = cur;
+  const src = (j.sources || []).find(s => s.id === j.source);
+  $('upSrc').textContent = src ? ('更新源：' + src.label)
+    : (j.latest && j.latest.sourceLabel ? ('更新源：' + j.latest.sourceLabel) : '');
+  const instBtn = $('upInstall');
+  const s = $('upState');
+  if (j.installing) {
+    const pct = j.installing.percent || 0;
+    s.className = 'up-state busy';
+    s.innerHTML = '<div class="up-prog-top">正在升级 <span class="ver">v' + esc(j.latest && j.latest.version || '') + '</span>…</div>' +
+      '<div class="up-prog"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="up-prog-sub">' + pct + '% · 完成后程序自动重启</div>';
+    instBtn.hidden = true;
+    return;
+  }
+  instBtn.hidden = true;
+  if (j.hasUpdate && j.latest) {
+    const lv = 'v' + (j.latest.version || '');
+    const log = j.latest.changelog
+      ? '<div class="up-log"><b>更新内容</b>\n' + esc(j.latest.changelog) + '</div>' : '';
+    s.className = 'up-state newver';
+    s.innerHTML = '<div class="up-prog-top">发现新版本 <span class="ver">' + esc(lv) + '</span>' +
+      (j.latest.build ? '（' + esc(j.latest.build) + '）' : '') + '</div>' + log;
+    instBtn.hidden = false;
+    return;
+  }
+  if (j.lastError) {
+    s.className = 'up-state err';
+    s.innerHTML = '<div class="up-prog-top">未能联网检查更新</div><div class="up-log">' + esc(j.lastError) + '</div>';
+    return;
+  }
+  s.className = 'up-state latest';
+  s.innerHTML = '<div class="up-prog-top">已是最新版本，无需升级 ✓</div>';
+}
+
+async function openUpdateDialog(opts = {}) {
+  const m = $('updateMask');
+  if (!m) return;
+  m.hidden = false;
+  $('upCurVer').textContent = '—';
+  $('upSrc').textContent = '';
+  $('upInstall').hidden = true;
+  setUpdateState('busy', '正在读取版本信息…');
+  // 先展示当前状态
+  let j = await fetch('/api/update/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+  if (j && j.ok) renderUpdateView(j);
+  // 需要联网检查（门店管理点「检测版本升级」进来时）
+  if (opts.check) {
+    setUpdateState('busy', '正在联网检查新版本…');
+    const c = await fetch('/api/update/check', { method: 'POST' }).then(r => r.json()).catch(() => null);
+    if (c && c.ok) {
+      j = await fetch('/api/update/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+      if (j && j.ok) renderUpdateView(j);
+    } else {
+      setUpdateState('err', '检查更新失败：' + ((c && c.error) || '网络错误'));
+    }
+  }
+  // 打开期间持续轮询，实时反映升级进度 / 状态变化
+  if (upPollTimer) clearInterval(upPollTimer);
+  upPollTimer = setInterval(() => {
+    if (!updateDialogOpen()) { clearInterval(upPollTimer); upPollTimer = null; return; }
+    fetch('/api/update/status', { cache: 'no-store' }).then(r => r.json()).then(x => {
+      if (x && x.ok) renderUpdateView(x);
+    }).catch(() => { });
+  }, 1500);
+}
+
+function closeUpdateDialog() {
+  const m = $('updateMask');
+  if (m) m.hidden = true;
+  if (upPollTimer) { clearInterval(upPollTimer); upPollTimer = null; }
+}
+
+async function startUpgrade() {
+  const instBtn = $('upInstall');
+  if (instBtn) { instBtn.disabled = true; instBtn.textContent = '正在启动…'; }
+  try {
+    await fetch('/api/update/install', { method: 'POST' });
+    // 进度交给轮询刷新
+  } catch (e) {
+    if (instBtn) { instBtn.disabled = false; instBtn.textContent = '立即升级'; }
+    setUpdateState('err', '启动升级失败：' + (e.message || e));
+  }
+}
+
 /** 数据自检：新电脑取不到数时，把原因直接摆在页面上，不用猜 */
 async function loadSelfcheck() {
   const bar = $('selfcheckBar');
@@ -295,7 +401,7 @@ function renderHeaderStores() {
       setStatus(`进入后台失败：${msg}`);
       // 服务端已打开官方登录页，这里再给一次醒目提示，避免用户误以为“点门店没反应”
       if (/官方登录页|passport2/.test(msg)) {
-        setTimeout(() => alert('已为您打开官方登录页（passport2.example.com/Account/Login#）。\n\n请重新输入商户ID、账号、密码，并完成验证码后正常登录一次；登录成功后，再回来点门店即可进入后台。'), 100);
+        setTimeout(() => alert('已为您打开官方登录页（passport2.td365.com.cn/Account/Login#）。\n\n请重新输入商户ID、账号、密码，并完成验证码后正常登录一次；登录成功后，再回来点门店即可进入后台。'), 100);
       }
     } finally { btn.disabled = false; }
   };
@@ -762,22 +868,16 @@ async function downloadLocalData(book) {
   }
 }
 
-/** 手动检测版本升级 */
-async function checkUpdateFromManage() {
+/** 手动检测版本升级：直接弹出「版本与更新」窗口，检查结果 + 升级都在窗口里完成，不用再去页脚找按钮 */
+function checkUpdateFromManage() {
   const btn = $('btnCheckUpdate');
   if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
   mTip('正在检查新版本…');
-  try {
-    const j = await fetch('/api/update/check', { method: 'POST' }).then(r => r.json()).catch(() => null);
-    if (!j) { mTip('检查更新失败：网络错误'); return; }
-    if (j.hasUpdate) {
-      mTip(`发现新版本 v${j.latest && j.latest.version}！页脚版本按钮已更新，点击即可升级。`, true);
-      loadUpdateStatus();
-    } else {
-      mTip('已是最新版本，无需升级。', true);
-    }
-  } catch (e) { mTip('检查更新失败：' + (e.message || e)); }
-  finally { if (btn) { btn.disabled = false; btn.textContent = '🔍 检测版本升级'; } }
+  loadUpdateStatus();
+  setTimeout(() => {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 检测版本升级'; }
+    openUpdateDialog({ check: true });
+  }, 120);
 }
 
 /** 每天自动生成表格开关（门店管理弹窗）：
@@ -913,26 +1013,29 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (e) { setStatus('打开报表目录失败：' + (e.message || e)); }
     };
   }
-  $('btnUpdate').onclick = async () => {
-    const btn = $('btnUpdate');
-    const txt = btn.textContent || '';
-    if (/^升级 v/.test(txt)) {
-      if (!confirm('发现新版本 ' + txt.replace('升级 ', '') + '。\n\n将自动下载并升级，完成后程序会重启。是否继续？')) return;
-      try {
-        await fetch('/api/update/install', { method: 'POST' });
-        setStatus('正在下载新版本，完成后自动重启…');
-        btn.textContent = '升级中…'; btn.disabled = true;
-      } catch (e) { setStatus('启动升级失败：' + (e.message || e)); }
-    } else {
-      setStatus('正在检查新版本…');
-      try {
-        const j = await fetch('/api/update/check', { method: 'POST' }).then(r => r.json());
-        setStatus(j && j.hasUpdate ? ('发现新版本 v' + (j.latest && j.latest.version)) : '已是最新版本');
-        loadUpdateStatus();
-      } catch (e) { setStatus('检查更新失败：' + (e.message || e)); }
-    }
+  $('btnUpdate').onclick = () => {
+    // 点版本按钮直接弹出「版本与更新」窗口：看版本、看说明、一键升级，不用再找
+    openUpdateDialog({ check: true });
   };
-  // 升级进行中时轮询进度
+  // 版本与更新弹窗：关闭 / 重新检查 / 立即升级
+  const um = $('updateMask');
+  if (um) {
+    $('updateClose').onclick = closeUpdateDialog;
+    $('upClose2').onclick = closeUpdateDialog;
+    um.onclick = (e) => { if (e.target === um) closeUpdateDialog(); };
+    $('upCheck').onclick = async () => {
+      setUpdateState('busy', '正在联网检查新版本…');
+      const c = await fetch('/api/update/check', { method: 'POST' }).then(r => r.json()).catch(() => null);
+      if (c && c.ok) {
+        const j = await fetch('/api/update/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+        if (j && j.ok) renderUpdateView(j);
+      } else {
+        setUpdateState('err', '检查更新失败：' + ((c && c.error) || '网络错误'));
+      }
+    };
+    $('upInstall').onclick = startUpgrade;
+  }
+  // 升级进行中时轮询进度（页脚按钮文案）
   setInterval(() => {
     const btn = $('btnUpdate');
     if (btn && /升级中/.test(btn.textContent || '')) loadUpdateStatus();

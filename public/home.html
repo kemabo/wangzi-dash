@@ -175,6 +175,29 @@
   </div>
 
 
+  <!-- 版本与更新弹窗：点页脚版本按钮 / 门店管理「检测版本升级」后弹出，直接在这里升级或查看版本说明 -->
+  <div id="updateMask" class="mask top" hidden>
+    <div class="modal update-modal" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+      <div class="modal-head">
+        <h3 id="updateTitle">版本与更新</h3>
+        <button id="updateClose" class="x" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="update-body">
+        <div class="up-cur">
+          <span class="up-cur-label">当前版本</span>
+          <b id="upCurVer">—</b>
+          <span id="upSrc" class="up-src"></span>
+        </div>
+        <div id="upState" class="up-state busy"><div class="up-prog-top">正在读取版本信息…</div></div>
+      </div>
+      <div class="modal-foot">
+        <button id="upCheck" class="tbtn" type="button" title="重新联网检查一次是否有新版本">🔄 重新检查</button>
+        <button id="upInstall" class="tbtn primary" type="button" hidden>立即升级</button>
+        <button id="upClose2" class="tbtn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 使用声明：每天首次打开需确认，未点确认遮罩拦截全部操作 -->
   <div id="noticeMask" class="notice-mask" hidden>
     <div class="notice-card" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
