@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>王子鞋服 · 门店经营主页</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body>
+  <!-- 顶部：品牌 + 横排门店入口 + 操作区 -->
+  <header class="top">
+    <div class="brand">
+      <div class="mark">王</div>
+      <div class="brand-txt">
+        <strong>王子鞋服</strong>
+        <span>门店经营主页</span>
+      </div>
+    </div>
+
+    <div id="storeLinks" class="store-strip"></div>
+
+    <div class="top-right">
+      <button id="btnRefresh" class="tbtn" type="button" title="重新读取本地数据">刷新</button>
+      <button id="btnManage" class="tbtn" type="button">门店管理</button>
+    </div>
+  </header>
+
+  <!-- 顶部概览条：让首页一眼有重点，也避免大片空白显得单调 -->
+  <section class="kpis" id="kpis">
+    <div class="kpi k1 hero">
+      <span class="kpi-tag"><i class="live-dot"></i>今日实时</span>
+      <div class="hero-main">
+        <span class="kpi-label">今日销售</span>
+        <b id="kToday">—</b>
+        <small id="kTodaySub">本年累计 —</small>
+      </div>
+      <div class="hero-side">
+        <div class="hero-cmp">
+          <div class="kpi-delta" id="kTodayDelta"><span id="kTodayDeltaTxt">对比昨日</span></div>
+          <small class="kpi-prev"><em>昨日</em><span id="kYesterday">—</span></small>
+        </div>
+        <div class="hero-sub"><span id="kTodayQty">—</span><i class="hs-sep"></i><span id="kTodayCust">—</span><i class="hs-sep"></i><span id="kTodayGp">毛利率 —</span></div>
+      </div>
+    </div>
+    <div class="kpi k2 kpi-cmp">
+      <span class="kpi-label">本周销售</span>
+      <div class="kpi-row">
+        <b class="kpi-current" id="kWeek">—</b>
+        <div class="kpi-delta" id="kWeekDelta"><span id="kWeekSub">对比上周</span></div>
+        <small class="kpi-prev">上周<br><span id="kLastWeek">—</span></small>
+      </div>
+    </div>
+    <div class="kpi k3 kpi-cmp">
+      <span class="kpi-label">本月销售</span>
+      <div class="kpi-row">
+        <b class="kpi-current" id="kMonth">—</b>
+        <div class="kpi-delta" id="kMonthDelta"><span id="kMonthSub">对比上月</span></div>
+        <small class="kpi-prev">上月<br><span id="kLastMonth">—</span></small>
+      </div>
+    </div>
+    <div class="kpi k4"><span class="kpi-label">在营门店</span><b id="kStores">—</b><small>家门店</small></div>
+  </section>
+
+  <div id="selfcheckBar" class="selfcheck" hidden></div>
+
+  <main class="grid">
+    <section class="panel sales">
+      <div class="ph">
+        <h2><i class="ph-bar b1"></i>销售总览</h2>
+        <span id="salesUpdated" class="hint">读取中…</span>
+      </div>
+      <div class="table-wrap">
+        <table class="sales-table" id="salesTable">
+          <thead>
+            <tr>
+              <th class="store-col">门店</th>
+              <th class="h-today" data-range="today" title="点击按今天销售额排序门店"><span>今天</span><small>实时</small></th>
+              <th class="h-prev" data-range="yesterday" title="点击按昨天销售额排序门店"><span>昨天</span><small>对比</small></th>
+              <th class="h-now" data-range="thisWeek" title="点击按本周销售额排序门店"><span>本周</span><small>本期</small></th>
+              <th class="h-prev" data-range="lastWeek" title="点击按上周销售额排序门店"><span>上周</span><small>对比</small></th>
+              <th class="h-now" data-range="thisMonth" title="点击按本月销售额排序门店"><span>本月</span><small>本期</small></th>
+              <th class="h-prev" data-range="lastMonth" title="点击按上月销售额排序门店"><span>上月</span><small>对比</small></th>
+              <th class="h-year" data-range="thisYear" title="点击按本年销售额排序门店"><span>本年</span><small>累计</small></th>
+              <th class="h-last" data-range="lastYear" title="点击按去年销售额排序门店"><span>去年</span><small>全年</small></th>
+            </tr>
+          </thead>
+          <tbody id="salesBody">
+            <tr><td colspan="9" class="empty">正在读取各周期数据…</td></tr>
+          </tbody>
+          <tfoot id="salesFoot"></tfoot>
+        </table>
+      </div>
+      <div class="legend">
+        <span><i class="sw now"></i>本期 / 累计</span>
+        <span><i class="sw prev"></i>对比期</span>
+        <span><i class="sw year"></i>年度</span>
+        <span class="note">金额为销售额，下方为销售数量；今天含毛利率 · 点表头按该档排序，再点切换升/降序</span>
+      </div>
+    </section>
+
+    <section class="panel rank">
+      <div class="ph">
+        <h2><i class="ph-bar b2"></i>大类 · 门店排名</h2>
+        <span class="ph-right">
+          <span id="rankSource" class="hint">按销售额</span>
+          <select id="rankStoreSel" class="rank-store-sel" title="选择要查看的门店"><option value="all">全部门店</option></select>
+        </span>
+      </div>
+      <!-- 八档与销售总览表头完全一致，点哪个区间就排哪个区间 -->
+      <div id="rankRanges" class="rank-tabs"></div>
+      <div class="rank-tip">每个大类下，按各门店销售额从高到低排名</div>
+      <div id="rankList" class="rank-list">
+        <div class="empty small">正在读取大类数据…</div>
+      </div>
+      <div class="rank-foot"><span id="rankMeta">—</span></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span id="footStatus">数据来源：本机已落盘的快照与交易报表</span>
+    <span>交易报表 <b id="reportCount">0</b> 天 · 汇总表 3 本：日报表 <b id="xlsxCount">0</b> / 月报表 <b id="monthCount">0</b> 月 / 年报表 <b id="yearCount">0</b> 年 · 每天只补昨天</span>
+    <button id="btnReportDir" class="foot-dir" type="button" title="点击打开报表所在文件夹">📁 报表目录</button>
+    <span class="foot-notice">内部使用 · 不得外传 · 责任自负</span>
+    <button id="btnUpdate" class="foot-update" type="button" title="检查/安装新版本" hidden>版本 —</button>
+  </footer>
+
+  <!-- 门店管理弹窗：门店名修改 / 编辑 / 删除 / 新增 / 检测版本升级 -->
+  <div id="manageMask" class="mask" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="manageTitle">
+      <div class="modal-head">
+        <h3 id="manageTitle">门店管理</h3>
+        <button id="manageClose" class="x" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-desc">修改门店显示名称、编辑门店三要素、删除门店或新增门店。删除只移除本机配置与已落盘数据，不影响厂家后台。</p>
+      <div id="manageList" class="rename-list"></div>
+      <div id="manageTip" class="form-tip"></div>
+      <!-- 每天自动生成表格：真开关（开=软件打开期间每天写 D 盘，关=不生成） -->
+      <div class="gen-row">
+        <label class="gen-switch" title="打开：软件打开期间每天自动把日报表/月报表/年报表写入 D:\王子鞋服日报表（补到昨天，同一天只写一次）；关闭：停止自动生成，已生成的表格保留。软件关闭期间本来就不会生成。">
+          <input type="checkbox" id="autoGenChk">
+          <span class="gs-track"><i></i></span>
+          <span class="gs-label">每天自动生成表格到 D:\王子鞋服日报表</span>
+        </label>
+        <span id="genState" class="gen-state">读取中…</span>
+      </div>
+      <div class="modal-foot">
+        <button id="btnCheckUpdate" class="tbtn" type="button" title="手动检查是否有新版本">🔍 检测版本升级</button>
+        <button id="btnAddStore" class="tbtn add sm" type="button">＋ 新增门店</button>
+        <button id="manageCancel" class="tbtn" type="button">取消</button>
+        <button id="manageSave" class="tbtn primary" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增 / 编辑门店小窗口：三要素 + 门店名称，全部可编辑 -->
+  <div id="storeFormMask" class="mask top" hidden>
+    <div class="modal small" role="dialog" aria-modal="true" aria-labelledby="storeFormTitle">
+      <div class="modal-head">
+        <h3 id="storeFormTitle">新增门店</h3>
+        <button id="fClose" class="x" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-desc">填写商户ID、账号、密码三要素；门店名称选填，留空自动拉取后台门店名称。保存即视为有效，主页立即刷新。</p>
+      <div class="form">
+        <label>商户ID（8 位商户号）<input id="fCode" type="text" placeholder="例如 10000005" autocomplete="off"></label>
+        <label>账号 <input id="fUser" type="text" value="9999" placeholder="默认 9999" autocomplete="off"></label>
+        <label>密码 <input id="fPass" type="password" placeholder="该店后台密码" autocomplete="new-password"></label>
+        <label>门店名称（选填）<input id="fAlias" type="text" placeholder="留空自动取后台门店名称" autocomplete="off"></label>
+      </div>
+      <div id="fTip" class="form-tip"></div>
+      <div class="modal-foot">
+        <button id="fCancel" class="tbtn" type="button">取消</button>
+        <button id="fSave" class="tbtn primary" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- 使用声明：每天首次打开需确认，未点确认遮罩拦截全部操作 -->
+  <div id="noticeMask" class="notice-mask" hidden>
+    <div class="notice-card" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
+      <span class="notice-tag">内部资料</span>
+      <h3 id="noticeTitle">使用声明</h3>
+      <p>本系统仅供<strong>王子鞋服内部经营使用</strong>，页面内的销售、毛利、库存等经营数据均为内部信息，<strong>不得外传</strong>：严禁截图、拍照、转发、拷贝或以任何形式提供给第三方。</p>
+      <p>因违规外传造成的一切后果，由使用人本人承担，<strong>责任自负</strong>。</p>
+      <button id="noticeOk" class="notice-btn" type="button">我已知悉，责任自负</button>
+    </div>
+  </div>
+
+  <script src="/home.js"></script>
+</body>
+</html>

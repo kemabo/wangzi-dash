@@ -1,0 +1,32 @@
+{
+  "accounts": [
+    {
+      "tenantCode": "10000001",
+      "userAccount": "your_account",
+      "password": "your_password_here",
+      "alias": "示例门店A",
+      "enabled": true
+    },
+    {
+      "tenantCode": "10000002",
+      "userAccount": "your_account",
+      "password": "your_password_here",
+      "alias": "示例门店B",
+      "enabled": true
+    },
+    {
+      "tenantCode": "10000003",
+      "userAccount": "your_account",
+      "password": "your_password_here",
+      "alias": "示例门店C",
+      "enabled": true
+    },
+    {
+      "tenantCode": "10000004",
+      "userAccount": "your_account",
+      "password": "your_password_here",
+      "alias": "示例门店D",
+      "enabled": true
+    }
+  ]
+}

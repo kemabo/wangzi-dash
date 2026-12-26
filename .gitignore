@@ -1,0 +1,41 @@
+# 运行时数据（含会话快照、门店密码、报表——不可上传）
+data/
+*.session.json
+
+# 打包产物
+dist/
+部署包/
+
+# Gitee 发布副本（不重复提交）
+.gitee-home-release/
+
+# 依赖与日志
+node_modules/
+*.log
+npm-debug.log*
+
+# 系统文件
+Thumbs.db
+.DS_Store
+
+# 本地配置（含门店三要素等敏感信息，用户自行维护）
+config.json
+config.local.js
+
+# 运行日志与运行期生成物
+运行日志.txt
+门店入口/
+*.exe
+
+# 旧「经营数据大屏」遗留（本仓库只维护经营主页，大屏源码另有仓库）
+_archive/
+launcher/
+portal/
+publish/
+.tools-icon/
+.gitee-home-release/
+.gh-release
+build-exe.js
+build-launcher.js
+启动大屏.bat
+停止大屏.bat

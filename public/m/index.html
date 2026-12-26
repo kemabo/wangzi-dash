@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0e1420" />
+<title>王子鞋服 · 经营数据</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+
+<!-- ================= 登录页：门店账号（登录谁看谁） ================= -->
+<section id="loginPage" class="page on">
+  <div class="lg-hd">
+    <h1>王子鞋服<i>·</i>经营数据</h1>
+    <p class="lg-sub">登录哪家门店的账号，就看哪家的数据；全部登录后可看「全部门店」</p>
+  </div>
+  <div class="lg-list" id="acctList"></div>
+  <div class="lg-add">
+    <button class="btn ghost sm" id="btnAddAcct">+ 添加门店账号</button>
+    <button class="btn ghost sm" id="btnSamePwd">同密码登其余</button>
+  </div>
+  <div class="lg-bar" id="loginBar"></div>
+  <button class="btn primary big" id="btnEnter">进入数据</button>
+  <div class="lg-tip">账号与密码只保存在这台手机，App 直接向思迅云取数（与思迅官方 App 同一套登录），不经过我们自己的服务器。</div>
+  <div class="lg-ver" id="loginVer"></div>
+</section>
+
+<!-- ================= 主界面 ================= -->
+<section id="mainPage" class="page">
+  <div class="top">
+    <div class="top-r1">
+      <span class="ttl" id="topStore">全部门店</span>
+      <span class="sp"></span>
+      <span class="upd" id="topUpd"></span>
+      <button class="ibtn" id="btnRefresh" title="刷新">↻</button>
+    </div>
+    <div class="chips" id="storeChips"></div>
+    <div class="chips" id="rangeChips"></div>
+    <div class="pg" id="pg"><i></i></div>
+  </div>
+
+  <!-- 页签 1：门店数据 -->
+  <div class="pane on" id="paneStore">
+    <main class="body">
+      <section class="hero">
+        <div class="hero-l">
+          <span class="lab" id="heroLab">今日销售额</span>
+          <span class="big" id="heroSale">--</span>
+          <span class="hero-yd" id="heroYd">昨天 --</span>
+        </div>
+        <div class="hero-r">
+          <div><span>毛利</span><b id="heroProfit">--</b></div>
+          <div><span>毛利率</span><b id="heroRate">--</b></div>
+          <div><span>销量</span><b id="heroQty">--</b></div>
+          <div><span>库存</span><b id="heroStock">--</b></div>
+        </div>
+      </section>
+
+      <div class="grid4">
+        <div class="m"><span class="k">客流</span><span class="v" id="kCust">--</span></div>
+        <div class="m"><span class="k">客单价</span><span class="v" id="kAvg">--</span></div>
+        <div class="m"><span class="k">库存成本</span><span class="v" id="kStockC">--</span></div>
+        <div class="m"><span class="k">单据/件</span><span class="v" id="kMisc">--</span></div>
+      </div>
+
+      <div id="errBox"></div>
+      <div class="guard" id="guardBox" style="display:none"></div>
+
+      <section class="mod" data-mod="store">
+        <div class="mod-hd"><b>门店排行</b><span class="cnt" id="storeCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd"><div class="box" id="storeBars"></div></div>
+      </section>
+
+      <section class="mod" data-mod="item">
+        <div class="mod-hd"><b>商品销量榜</b><span class="cnt" id="itemCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd"><div class="box" id="itemBody"></div></div>
+      </section>
+
+      <section class="mod" data-mod="hour">
+        <div class="mod-hd"><b>今日分小时</b><span class="cnt" id="hourCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd"><div class="box" id="hourBody"></div></div>
+      </section>
+
+      <section class="mod" data-mod="sea">
+        <div class="mod-hd"><b>季节销售与库存</b><span class="cnt" id="seaCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd">
+          <div class="btnrow"><button class="btn ghost sm" id="btnSeason">统计季节</button><button class="btn ghost sm" id="btnSeasonStock">含库存（慢）</button></div>
+          <div class="sea-sum" id="seaSum"></div>
+          <div class="box" id="seaTable"><div class="empty">点上面按钮统计（首次较慢，之后用本机缓存）</div></div>
+        </div>
+      </section>
+
+      <section class="mod" data-mod="trend">
+        <div class="mod-hd"><b>销售趋势</b><span class="cnt" id="trendCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd">
+          <div class="seg" id="trendTabs">
+            <div class="sg-i on" data-tr="week">本周</div>
+            <div class="sg-i" data-tr="month">本月</div>
+            <div class="sg-i" data-tr="year">本年</div>
+          </div>
+          <div class="box" id="trendBars"></div>
+        </div>
+      </section>
+
+      <div class="empty" id="empty" style="display:none">还没有数据，点右上角 ↻ 刷新</div>
+    </main>
+  </div>
+
+  <!-- 页签 2：类别数据（类别 → 货品 → 供货商 三级排名） -->
+  <div class="pane" id="paneCat">
+    <main class="body">
+      <section class="mod" data-mod="catrank">
+        <div class="mod-hd"><b>类别销售排名</b><span class="cnt" id="catRankCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd">
+          <div class="seg" id="catRankTabs">
+            <div class="sg-i on" data-crt="today">本日</div>
+            <div class="sg-i" data-crt="thisWeek">本周</div>
+            <div class="sg-i" data-crt="thisYear">本年</div>
+          </div>
+          <div class="btnrow"><button class="btn ghost sm" id="btnCatRank">统计类别排名</button></div>
+          <div class="tip" style="margin:2px 0 6px">点某个类别展开：看它里面的<b>货品销售排名</b>与<b>供货商销售排名</b></div>
+          <div class="box" id="catRankBody"><div class="empty">点上面按钮统计</div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 页签 3：我的设置 -->
+  <div class="pane" id="paneSet">
+    <main class="body">
+      <section class="mod" data-mod="setstore">
+        <div class="mod-hd"><b>门店管理</b><span class="cnt" id="setStoreCount"></span><i class="ar">▾</i></div>
+        <div class="mod-bd">
+          <div class="lg-add" style="padding:0 0 6px">
+            <button class="btn ghost sm" id="btnSetAddAcct">+ 添加门店</button>
+            <button class="btn ghost sm" id="btnSetSamePwd">同密码登其余</button>
+          </div>
+          <div class="lg-list" id="setAcctList" style="padding:0"></div>
+        </div>
+      </section>
+
+      <section class="mod" data-mod="setpref">
+        <div class="mod-hd"><b>偏好设置</b><i class="ar">▾</i></div>
+        <div class="mod-bd">
+          <div class="field"><label>界面风格</label>
+            <select id="fTheme"><option value="dark">深色（默认）</option><option value="light">浅色</option></select>
+          </div>
+          <div class="field"><label>取数并发（越大越快，越容易触发厂家限流）</label>
+            <select id="fRate"><option value="6">标准（推荐）</option><option value="10">较快</option><option value="4">保守</option></select>
+          </div>
+          <div class="btnrow">
+            <button class="btn ghost sm" id="btnExport">导出配置</button>
+            <button class="btn ghost sm" id="btnImport">粘贴导入</button>
+          </div>
+          <div id="ioBox" style="display:none">
+            <textarea id="ioText" class="ta" rows="4" spellcheck="false" placeholder="把配置文本粘到这里，再点「导入」"></textarea>
+            <label class="ck"><input type="checkbox" id="ioWithPwd" /> 导出内容包含密码（只发给自己手机时才勾）</label>
+            <div class="btnrow"><button class="btn sm" id="btnDoImport">导入</button><button class="btn sm ghost" id="btnCopyIO">复制</button></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="tip" style="padding:6px 2px 2px">版本 <span id="ver">1.7.0</span> · 直连思迅云取数</div>
+      <button class="btn ghost" id="btnBackLogin" style="margin-top:8px">返回登录页</button>
+    </main>
+  </div>
+
+  <!-- 底部三个 tab -->
+  <nav class="tabbar">
+    <div class="tab on" data-tab="store"><span class="ti">🏬</span><span class="tl">门店数据</span></div>
+    <div class="tab" data-tab="cat"><span class="ti">📊</span><span class="tl">类别数据</span></div>
+    <div class="tab" data-tab="set"><span class="ti">⚙️</span><span class="tl">我的设置</span></div>
+  </nav>
+</section>
+
+<script src="presets.js"></script>
+<script src="sample-data.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

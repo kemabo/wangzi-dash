@@ -1,0 +1,11 @@
+{
+  "name": "wangzi-home",
+  "version": "1.9.31",
+  "private": true,
+  "description": "王子鞋服经营主页（门店经营看板，零第三方依赖，Node 原生 http + SEA 单文件打包）",
+  "main": "server.js",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
+  }
+}
