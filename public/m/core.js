@@ -4,8 +4,8 @@
  * 单文件自包含，不依赖任何第三方库，可直接在 WebView 里跑。
  */
 (function (global) {
-  const APPKEY = 'YOUR_APPKEY';
-  const PASSPORT = 'https://passport2.example.com';
+  const APPKEY = 'sissjs@20200918#js$$##';
+  const PASSPORT = 'https://passport2.td365.com.cn';
   // 注意：用桌面 UA。实测移动端 UA 访问 passport 登录页会被 302 跳走，拿不到登录令牌
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 

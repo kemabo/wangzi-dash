@@ -28,6 +28,8 @@ const PERIODS = [
 const state = {
   stores: [],
   cache: new Map(),       // range -> payload
+  yearly: null,           // 年度销售月度柱状图（本年）
+  yearlyLast: null,       // 年度销售月度柱状图（去年，用于同比）
   rankCache: new Map(),   // range -> 大类排名数据
   reportDates: [],
   rankRange: 'today',     // 右侧大类排名当前档位（只由排名区选项卡控制）
@@ -39,6 +41,13 @@ const state = {
   sortDir: 'desc',        // 销售总览排序方向：desc=从高到低，asc=从低到高
   editCode: '',           // 门店小窗口编辑模式下的原商户ID，空=新增模式
   adminOk: false,
+  // ---------- 大类门店排名 / 类别库存 tab ----------
+  rankMode: 'rank',       // 'rank'=大类门店排名（默认） | 'stock'=类别库存
+  autoLoop: false,        // 自动轮流显示两个模块
+  loopTimer: null,        // 轮播定时器
+  loopSec: 10,            // 轮播间隔秒数（2~120，可自行设置并记住）
+  stockCache: new Map(),  // range -> 类别库存 seasonTable
+  stockLoading: false,    // 库存预加载中标志
 };
 
 function fmtMoney(n) {
@@ -81,6 +90,16 @@ async function fetchRange(range) {
   return payload;
 }
 
+// 年度月度柱状图：只读本机已落盘的年度快照，不触发任何联网抓取
+async function loadYearly() {
+  const [cur, prev] = await Promise.all([
+    fetchJson('/api/portal-yearly').catch(() => null),
+    fetchJson('/api/portal-yearly?year=last').catch(() => null),
+  ]);
+  state.yearly = cur && cur.yearly ? cur.yearly : null;
+  state.yearlyLast = prev && prev.yearly ? prev.yearly : null;
+}
+
 async function fetchRank(range) {
   if (state.rankCache.has(range)) return state.rankCache.get(range);
   const j = await fetch(`/api/portal-rank?range=${encodeURIComponent(range)}`, { cache: 'no-store' })
@@ -105,6 +124,25 @@ async function fetchSubAll(range, store) {
     return null;
   } finally {
     state.subAllLoading.delete(key);
+  }
+}
+
+/* ---------- 类别库存：只读 /api/season-stock（seasonTable），不触发联网抓取 ---------- */
+async function fetchSeasonStock(range, store) {
+  const key = `${range}|${store || 'all'}`;
+  if (state.stockCache.has(key)) return state.stockCache.get(key);
+  if (state.stockLoading) return null;
+  state.stockLoading = true;
+  try {
+    const j = await fetch(`/api/season-stock?range=${encodeURIComponent(range)}&store=${encodeURIComponent(store || 'all')}`, { cache: 'no-store' })
+      .then(r => r.json()).catch(() => ({ ok: false, status: 'empty', seasonTable: null }));
+    if (j && j.ok && j.seasonTable) {
+      state.stockCache.set(key, j);
+      return j;
+    }
+    return { ok: false, status: 'empty', seasonTable: null };
+  } finally {
+    state.stockLoading = false;
   }
 }
 
@@ -213,6 +251,7 @@ async function openUpdateDialog(opts = {}) {
   const m = $('updateMask');
   if (!m) return;
   m.hidden = false;
+  prepMask(m);
   $('upCurVer').textContent = '—';
   $('upSrc').textContent = '';
   $('upInstall').hidden = true;
@@ -428,7 +467,6 @@ function renderKpis() {
   $('kTodayQty').textContent = hasKpi ? `${fmtQty(kpi.saleQty)} 件` : '—';
   $('kTodayCust').textContent = hasKpi ? `${fmtQty(kpi.customers)} 客单` : '—';
   $('kTodayGp').textContent = rate > 0 ? `毛利率 ${rate.toFixed(1)}%` : '毛利率 —';
-  $('kStores').textContent = String(state.stores.length);
   $('kWeek').textContent = fmtMoney(week);
   $('kMonth').textContent = fmtMoney(month);
   const setDelta = (txtId, boxId, a, b, label) => {
@@ -450,6 +488,192 @@ function renderKpis() {
   $('kLastWeek').textContent = fmtMoney(lastWeek);
   $('kLastMonth').textContent = fmtMoney(lastMonth);
   $('kTodaySub').textContent = `本年累计 ${fmtMoney(yearSum)}`;
+}
+
+/** 柱下金额缩写：万元以上用「万」，小的直接显示数字，避免卡片里挤不下 */
+function amtBrief(v) {
+  const n = Number(v) || 0;
+  if (Math.abs(n) >= 10000) return (n / 10000).toFixed(1) + '万';
+  return Math.round(n).toLocaleString('zh-CN');
+}
+/** 柱状图明细：某月的数量 / 利润 / 利润率 */
+function setYearDetail(d) {
+  const q = $('ycQty'), pr = $('ycProfit'), rt = $('ycRate');
+  if (!q || !pr || !rt) return;
+  if (!d) { q.textContent = '—'; pr.textContent = '—'; rt.textContent = '—'; return; }
+  q.textContent = `${fmtQty(d.qty)} 件`;
+  pr.textContent = fmtMoney(d.profit);
+  rt.textContent = d.rate > 0 ? `${d.rate.toFixed(1)}%` : '—';
+}
+
+/**
+ * 年度销售柱状图（与本周/本月同排的第 4 卡）：
+ * 年度总额直接取八档「本年」实时汇总，与今日主卡的「本年累计」严格同源一致；
+ * 历史月份复用本地年度缓存，当前月 = 年度总额 - 历史月份合计，不额外联网重拉全年。
+ * 每根柱子下方直接标当月销售金额，底部一行给出当月销售数量、利润与利润率，
+ * 鼠标悬停某根柱子即切换到该月明细。
+ */
+function renderYearChart() {
+  const bars = $('yearBars');
+  if (!bars) return;
+  const tipReset = $('ycTip');
+  if (tipReset) tipReset.hidden = true;
+  const y = state.yearly;
+  const yLast = state.yearlyLast;
+  const curYear = new Date().getFullYear();
+  const curMonth = new Date().getMonth() + 1;
+  const sumOf = (range, field) => {
+    const p = state.cache.get(range);
+    if (!p) return 0;
+    return (p.tenants || []).reduce((a, t) => a + (Number(t[field]) || 0), 0);
+  };
+  const yearTotal = sumOf('thisYear', 'saleAmount');
+  const hasYear = yearTotal > 0;
+  const total = hasYear ? yearTotal : ((y && y.total && Number(y.total.sale)) || 0);
+  const lastTotal = (yLast && yLast.total && Number(yLast.total.sale)) || 0;
+
+  // 缓存里的每月明细：金额 / 数量 / 利润 / 利润率
+  const byM = new Map();
+  for (const m of (y && y.months) || []) {
+    byM.set(Number(m.m), {
+      sale: Number(m.sale) || 0,
+      qty: Number(m.qty) || 0,
+      profit: Number(m.profit) || 0,
+      rate: Number(m.rate) || 0,
+    });
+  }
+  const months = Array.from({ length: 12 }, (_, i) => byM.get(i + 1) || { sale: 0, qty: 0, profit: 0, rate: 0 });
+  // 当前月以「本年累计 - 历史月缓存」为准，保证 12 根柱子之和与年度总额一致
+  if (hasYear) {
+    const hist = months.reduce((a, m, i) => a + (i + 1 < curMonth ? m.sale : 0), 0);
+    const curSale = Math.max(0, Number((total - hist).toFixed(2)));
+    const mSale = sumOf('thisMonth', 'saleAmount');
+    const mQty = sumOf('thisMonth', 'saleQty');
+    const mProfit = sumOf('thisMonth', 'grossProfit');
+    // 数量与利润按金额比例折算，保证与卡片里的金额自洽
+    const k = mSale > 0 ? curSale / mSale : 0;
+    months[curMonth - 1] = {
+      sale: curSale,
+      qty: Math.round(mQty * k),
+      profit: Number((mProfit * k).toFixed(2)),
+      rate: curSale > 0 ? Number((mProfit * k / curSale * 100).toFixed(2)) : 0,
+    };
+  }
+  const vals = months.map(m => m.sale);
+  const max = Math.max(...vals, 1);
+
+  $('ycYear').textContent = `${curYear} 年`;
+  $('ycTotal').textContent = hasYear || y ? fmtMoney(total) : '—';
+  $('ycStores').textContent = `在营门店 ${state.stores.length} 家`;
+  // 上年总销售（去年全年），右上角与今年金额对照
+  const lastEl = $('ycLast');
+  if (lastEl) {
+    lastEl.innerHTML = lastTotal > 0
+      ? `上年 <i>${fmtMoney(lastTotal)}</i>`
+      : `上年 <i>—</i>`;
+  }
+  const sub = $('ycSub');
+  if (lastTotal > 0) {
+    const p = Math.round((total - lastTotal) / lastTotal * 100);
+    sub.textContent = `较去年 ${p >= 0 ? '↑ +' : '↓ '}${p}%`;
+    sub.classList.remove('up', 'down');
+    sub.classList.add(p >= 0 ? 'up' : 'down');
+  } else {
+    sub.textContent = '对比去年 —';
+    sub.classList.remove('up', 'down');
+  }
+
+  if (!hasYear && !y) { bars.innerHTML = '<div class="yc-empty">年度月度数据读取中…</div>'; setYearDetail(null); alignYearHead(); return; }
+  const tipEl = $('ycTip');
+  const hideTip = () => { if (tipEl) tipEl.hidden = true; };
+  bars.innerHTML = months.map((d, i) => {
+    const m = i + 1;
+    const v = d.sale;
+    const pct = v > 0 ? Math.max(6, Math.round(v / max * 100)) : 0;
+    const cls = ['yc-bar', v <= 0 ? 'empty' : '', m === curMonth ? 'now' : ''].filter(Boolean).join(' ');
+    // 销售金额直接写进柱体内部（贴柱底居中），月份刻度留在柱下
+    return `<div class="${cls}" data-m="${m}">`
+      + `<div class="yc-bar-track"><span class="yc-bar-fill" style="height:${pct}%">`
+      + `<span class="yc-bar-amt">${v > 0 ? amtBrief(v) : '—'}</span></span></div>`
+      + `<span class="yc-bar-label">${m}</span></div>`;
+  }).join('');
+  // 柱子太矮或太窄放不下金额时，金额挪到柱顶上方显示，避免压在深色底上看不清或溢出到邻柱
+  bars.querySelectorAll('.yc-bar').forEach(el => {
+    const fill = el.querySelector('.yc-bar-fill');
+    const amt = el.querySelector('.yc-bar-amt');
+    if (!fill || !amt) return;
+    if (fill.offsetHeight < 12 || amt.offsetWidth > fill.offsetWidth - 1) el.classList.add('short');
+  });
+
+  // 默认展示当前月明细；悬停某根柱子临时切到该月，移开后回到当前月。
+  // 单月明细浮层以「当前柱子的水平中心」为基准居中显示，贴柱子正上方（顶部放不下则翻到下方）。
+  const showTip = (el, m) => {
+    const d = months[m - 1];
+    if (!d) return;
+    setYearDetail(d);
+    if (!tipEl) return;
+    tipEl.innerHTML = `<b>${curYear} 年 ${m} 月</b>`
+      + `<div class="tp-row"><i>销售</i><em>${fmtMoney(d.sale)}</em></div>`
+      + `<div class="tp-row"><i>数量</i><em>${fmtQty(d.qty)} 件</em><i>利润</i><em>${fmtMoney(d.profit)}</em></div>`
+      + `<div class="tp-row"><i>利润率</i><em>${d.rate > 0 ? d.rate.toFixed(1) + '%' : '—'}</em></div>`;
+    tipEl.hidden = false;
+    const tr = el.querySelector('.yc-bar-track') || el;
+    const r = tr.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    const vw = window.innerWidth;
+    const left = Math.max(tw / 2 + 6, Math.min(cx, vw - tw / 2 - 6));
+    let top = r.top - th - 8;
+    if (top < 6) top = r.bottom + 8;
+    tipEl.style.left = left + 'px';
+    tipEl.style.top = top + 'px';
+  };
+  setYearDetail(months[curMonth - 1]);
+  bars.onmouseover = (e) => {
+    const el = e.target.closest ? e.target.closest('.yc-bar') : null;
+    if (!el) return;
+    const m = Number(el.dataset.m);
+    if (m >= 1 && m <= 12) showTip(el, m);
+  };
+  bars.onmouseout = (e) => {
+    const el = e.target.closest ? e.target.closest('.yc-bar') : null;
+    if (!el) return;
+    if (el.contains(e.relatedTarget)) return;
+    hideTip();
+    setYearDetail(months[curMonth - 1]);
+  };
+  bars.onmouseleave = () => { hideTip(); setYearDetail(months[curMonth - 1]); };
+  alignYearHead();
+}
+
+/**
+ * 年度卡右上角那组（上年 / 在营门店 / 悬停提示）左移，
+ * 让它的左边缘与第二行「较去年 ↑+X%」徽章左边缘竖向对齐；放不下时兜底贴右。
+ */
+function alignYearHead() {
+  const card = document.querySelector('.kpi.year-chart');
+  if (!card) return;
+  const headBox = card.querySelector('.yc-head');
+  const head = card.querySelector('.yc-head-right');
+  const sub = $('ycSub');
+  if (!headBox || !head || !sub) return;
+  // 先按常规（右上角绝对定位）量一遍，看标题与这组标签是否放得下
+  headBox.classList.remove('narrow');
+  head.style.left = '';
+  head.style.right = '';
+  const hr = headBox.getBoundingClientRect();
+  const lr = headBox.querySelector('.kpi-label').getBoundingClientRect();
+  const room = hr.right - lr.right - 8;
+  if (head.offsetWidth > room) {
+    headBox.classList.add('narrow');   // 太窄：折到第二行靠右，不压标题
+    return;
+  }
+  const sr = sub.getBoundingClientRect();
+  // 以 .yc-head 的 padding box 为定位参照（它是 position:relative 的包含块）
+  const want = Math.max(0, sr.left - hr.left);
+  const maxLeft = Math.max(0, hr.width - head.offsetWidth);
+  head.style.left = Math.round(Math.min(want, maxLeft)) + 'px';
+  head.style.right = 'auto';
 }
 
 /* ---------- 销售总览（八档） ---------- */
@@ -482,6 +706,7 @@ function renderSales() {
       ${sums.join('')}
     </tr>` : '';
   }
+  syncFootWidth();
 
   const ready = PERIODS.every(p => state.cache.get(p.key));
   const sortLabel = (PERIODS.find(p => p.key === state.sortRange) || PERIODS[0]).label;
@@ -490,6 +715,22 @@ function renderSales() {
 }
 
 /* ---------- 销售总览表头：点某档按该档排序，再点同一档切换升/降序 ---------- */
+/* 合计栏是独立表格，与上方门店表等宽：门店多出滚动条时把宽度对齐到表格内容宽度，
+   避免两表列错位（滚动条 15px 造成今天列偏移）。 */
+function syncFootWidth() {
+  const wrap = document.querySelector('.table-wrap');
+  const footTable = $('salesFootTable');
+  if (!wrap || !footTable) return;
+  // 窄窗口下门店表按 980px 最小宽度横向滚动，合计栏同步等宽并跟随横向滚动
+  const inner = $('salesTable');
+  const minW = Math.max(wrap.clientWidth, inner ? (inner.scrollWidth || 980) : 980);
+  footTable.style.width = minW + 'px';
+  const footWrap = document.querySelector('.sales-foot-wrap');
+  if (footWrap && !footWrap.dataset.scrollBound) {
+    footWrap.dataset.scrollBound = '1';
+    wrap.addEventListener('scroll', () => { footWrap.scrollLeft = wrap.scrollLeft; });
+  }
+}
 function syncHeadPick() {
   const table = $('salesTable');
   if (!table) return;
@@ -509,7 +750,7 @@ function setSortRange(range) {
   renderSales();   // 只重排销售总览的门店行，不动右侧大类排名的档位
 }
 
-/* ---------- 大类 × 门店排名（档位只由本区选项卡控制，门店由下拉筛选） ---------- */
+/* ---------- 大类 × 门店排名 / 类别库存 tab ---------- */
 function renderRankTabs() {
   const box = $('rankRanges');
   if (!box) return;
@@ -540,17 +781,148 @@ function renderRankStoreSel() {
   sel.onchange = () => { state.rankStore = sel.value; state.rankOpen.clear(); renderRank(); };
 }
 
+/* 切换两个内容区的可见性，并刷新 tab 按钮高亮 */
+function switchRankMode(mode) {
+  state.rankMode = mode;
+  const rankBtn = document.querySelector('.mode-btn[data-mode="rank"]');
+  const stockBtn = document.querySelector('.mode-btn[data-mode="stock"]');
+  const rankBox = $('rankContent');
+  const stockBox = $('stockContent');
+  if (rankBtn) rankBtn.classList.toggle('on', mode === 'rank');
+  if (stockBtn) stockBtn.classList.toggle('on', mode === 'stock');
+  if (rankBox) { rankBox.hidden = mode !== 'rank'; if (mode === 'rank') rankBox.classList.add('on'); else rankBox.classList.remove('on'); }
+  if (stockBox) { stockBox.hidden = mode !== 'stock'; if (mode === 'stock') stockBox.classList.add('on'); else stockBox.classList.remove('on'); }
+  renderRank();
+}
+
+/* ---------- 自动轮流显示两个模块（间隔可自行设置并记住） ---------- */
+const LOOP_SEC_KEY = 'wzxf.home.loopSec';
+function loadLoopSec() {
+  let v = 10;
+  try {
+    const raw = localStorage.getItem(LOOP_SEC_KEY);
+    if (raw !== null && raw !== '') v = Number(raw);
+  } catch (e) {}
+  if (!Number.isFinite(v)) v = 10;
+  state.loopSec = Math.min(120, Math.max(2, Math.round(v)));
+  return state.loopSec;
+}
+function applyLoopSec(raw, syncInput) {
+  let v = Number(raw);
+  if (!Number.isFinite(v) || v <= 0) v = state.loopSec;
+  state.loopSec = Math.min(120, Math.max(2, Math.round(v)));
+  const inp = $('loopSec');
+  if (inp && syncInput !== false) inp.value = state.loopSec;
+  try { localStorage.setItem(LOOP_SEC_KEY, String(state.loopSec)); } catch (e) {}
+  if (state.autoLoop) startAutoLoop(); // 已开启时立即按新间隔重新计时
+}
+function startAutoLoop() {
+  stopAutoLoop();
+  state.loopTimer = setInterval(() => {
+    switchRankMode(state.rankMode === 'rank' ? 'stock' : 'rank');
+  }, state.loopSec * 1000);
+}
+function stopAutoLoop() {
+  if (state.loopTimer) { clearInterval(state.loopTimer); state.loopTimer = null; }
+}
+function toggleAutoLoop(on) {
+  state.autoLoop = !!on;
+  ['loopChk', 'cfgLoopChk'].forEach(id => {
+    const chk = $(id);
+    if (chk) chk.checked = state.autoLoop;
+  });
+  if (state.autoLoop) startAutoLoop(); else stopAutoLoop();
+}
+
 async function renderRank() {
+  const rankBox = $('rankList');
+  const stockBox = $('stockList');
+  if (!rankBox && !stockBox) return;
+  const label = (PERIODS.find(p => p.key === state.rankRange) || {}).label || '今天';
+
+  if (state.rankMode === 'stock') {
+    // ---------- 类别库存 tab ----------
+    const st = $('stockMeta');
+    const j = await fetchSeasonStock(state.rankRange, state.rankStore);
+    const stTable = j && j.seasonTable ? j.seasonTable : null;
+    renderRankStoreSel();
+    if (!stTable || !stTable.groups || !stTable.groups.length) {
+      stockBox.innerHTML = '<div class="stock-empty">该区间暂无类别库存数据，交易报表归档后会逐步完整</div>';
+      if (st) st.textContent = `${label} · 类别库存暂无数据`;
+      return;
+    }
+    const groups = stTable.groups;
+    // 按各大类小计累加出整表列汇总（避免季节明细行重复计入）
+    const grand = groups.reduce((s, g) => {
+      const t = g.total || {};
+      s.saleAmount += Number(t.saleAmount || 0);
+      s.saleQty += Number(t.saleQty || 0);
+      s.costAmount += Number(t.costAmount || 0);
+      s.grossProfit += Number(t.grossProfit || 0);
+      s.stockQty += Number(t.stockQty || 0);
+      s.stockCost += Number(t.stockCost || 0);
+      return s;
+    }, { saleAmount: 0, saleQty: 0, costAmount: 0, grossProfit: 0, stockQty: 0, stockCost: 0 });
+    const totalQty = grand.stockQty;
+    const totalCost = grand.stockCost;
+    const storeKey = String(state.rankStore || 'all');
+    const pct = (r) => Number(r.saleAmount) > 0
+      ? (Number(r.grossProfit || 0) / Number(r.saleAmount) * 100).toFixed(1) + '%' : '—';
+    const seasonTd = (r) => `
+      <td class="season-cell"><i class="sea-dot d-${esc(r.key || 'none')}"></i>${esc(r.season)}</td>
+      <td>${fmtMoney(r.saleAmount)}</td><td>${fmtQty(r.saleQty)}</td>
+      <td>${fmtMoney(r.costAmount)}</td><td>${fmtMoney(r.grossProfit)}</td><td>${pct(r)}</td>
+      <td>${fmtQty(r.stockQty)}</td><td>${fmtMoney(r.stockCost)}</td>`;
+
+    // 完全照搬门店数据大屏「季节销售与库存表」排版：一张整表、大类色块 rowspan、9 列、小计行；仅换主页深蓝配色
+    stockBox.innerHTML = `
+      <div class="season-tbl-wrap"><table class="season-tbl">
+        <thead>
+          <tr class="head-row">
+            <th>大类</th><th>季节</th><th>销售金额</th><th>销售数量</th><th>成本金额</th>
+            <th>毛利</th><th>毛利率</th><th>库存数量</th><th>库存金额</th>
+          </tr>
+          <tr class="grand-total">
+            <td colspan="2" class="gt-label">合计</td>
+            <td>${fmtMoney(grand.saleAmount)}</td><td>${fmtQty(grand.saleQty)}</td>
+            <td>${fmtMoney(grand.costAmount)}</td><td>${fmtMoney(grand.grossProfit)}</td><td>${pct(grand)}</td>
+            <td>${fmtQty(grand.stockQty)}</td><td>${fmtMoney(grand.stockCost)}</td>
+          </tr>
+        </thead>
+        ${groups.map((g, gi) => {
+          const rows = g.rows || [];
+          const seasonal = storeKey === 'all' ? !!g.seasonal
+            : !!(g.seasonalByStore && g.seasonalByStore[storeKey]);
+          const sumTd = `<td class="sum-label">小计</td>
+            <td>${fmtMoney(g.total.saleAmount)}</td><td>${fmtQty(g.total.saleQty)}</td>
+            <td>${fmtMoney(g.total.costAmount)}</td><td>${fmtMoney(g.total.grossProfit)}</td><td>${pct(g.total)}</td>
+            <td>${fmtQty(g.total.stockQty)}</td><td>${fmtMoney(g.total.stockCost)}</td>`;
+          if (!seasonal) {
+            // 无季节属性的大类：只需一行汇总，不再重复「不分季节」+「小计」两行
+            return `<tbody class="cat-block c${gi % 6}">
+              <tr class="cat-sum solo"><td class="cat-cell">${esc(g.name)}</td>${sumTd}</tr>
+            </tbody>`;
+          }
+          const displayRows = rows;
+          if (!displayRows.length) return '';
+          return `<tbody class="cat-block c${gi % 6}">
+            <tr><td class="cat-cell" rowspan="${displayRows.length + 1}">${esc(g.name)}</td>${seasonTd(displayRows[0])}</tr>
+            ${displayRows.slice(1).map(r => `<tr>${seasonTd(r)}</tr>`).join('')}
+            <tr class="cat-sum">${sumTd}</tr>
+          </tbody>`;
+        }).join('')}
+      </table></div>`;
+    if (st) st.textContent = `${label}口径 · ${groups.length} 个大类 · 库存合计 ${fmtQty(totalQty)} 件 · ${fmtMoney(totalCost)}`;
+    // 库存模式不展开中类，也不预加载中类明细
+    return;
+  }
+
+  // ---------- 大类 × 门店排名（默认） ----------
   const box = $('rankList');
   if (!box) return;
   const j = await fetchRank(state.rankRange);
   const cats = (j && j.cats) || [];
-  const src = j && j.source ? j.source : '本地数据';
-  const srcEl = $('rankSource');
-  srcEl.textContent = '按销售额';
-  srcEl.title = `数据来源：${src}`;
   renderRankStoreSel();
-  const label = (PERIODS.find(p => p.key === state.rankRange) || {}).label || '今天';
   const onlyStore = state.rankStore === 'all' ? null : state.stores.find(s => String(s.key) === String(state.rankStore));
   const storeList = onlyStore ? [onlyStore] : state.stores;
   let meta = `${label}口径 · ${cats.length} 个大类` +
@@ -674,6 +1046,7 @@ function openStoreForm(mode, code) {
   $('fSave').textContent = editing ? '保存修改' : '保存';
   aTip('');
   m.hidden = false;
+  prepMask(m);
   setTimeout(() => { $('fCode').focus(); }, 50);
 }
 
@@ -741,17 +1114,33 @@ function mTip(msg, ok) {
   el.className = 'form-tip' + (ok ? ' ok' : '');
 }
 
-function openStoreManageModal() {
+function openSettingsModal() {
   const m = $('manageMask');
   if (!m) return;
   m.hidden = false;
+  prepMask(m);
   mTip('');
+  const ltip = $('lcTip');
+  if (ltip) { ltip.textContent = ''; ltip.classList.remove('ok'); }
+  // 同步轮播设置与顶部开关
+  const sec = $('loopSec');
+  if (sec) sec.value = state.loopSec;
+  const cfgChk = $('cfgLoopChk');
+  if (cfgChk) cfgChk.checked = state.autoLoop;
+  m.dataset.loopSnapshot = state.autoLoop ? '1' : '0';
   renderManageList();
   initAutoGenSwitch();   // 每次打开都读一次开关的最新状态
-  setTimeout(() => {
-    const first = $('manageList').querySelector('.rn-input');
-    if (first) first.focus();
-  }, 50);
+}
+
+/** 取消/关闭设置：撤销本次未保存的轮播开关切换 */
+function cancelSettingsModal() {
+  const m = $('manageMask');
+  if (m && m.dataset.loopSnapshot !== undefined) {
+    toggleAutoLoop(m.dataset.loopSnapshot === '1');
+  }
+  const sec = $('loopSec');
+  if (sec) sec.value = state.loopSec;
+  closeSettingsModal();
 }
 
 function renderManageList() {
@@ -769,7 +1158,7 @@ function renderManageList() {
     </div>`).join('') : '<div class="empty small">还没有配置门店</div>';
 }
 
-function closeStoreManageModal() {
+function closeSettingsModal() {
   const m = $('manageMask');
   if (m) m.hidden = true;
 }
@@ -815,6 +1204,17 @@ async function removeStoreFromModal(code, row) {
 }
 
 async function saveManage() {
+  // 先校验并保存轮播间隔（2~120 秒）
+  const secInput = $('loopSec');
+  const secVal = Number(secInput && secInput.value);
+  const ltip = $('lcTip');
+  if (!Number.isFinite(secVal) || secVal < 2 || secVal > 120) {
+    if (ltip) { ltip.textContent = '轮播间隔请输入 2~120 之间的秒数'; ltip.classList.remove('ok'); }
+    return;
+  }
+  applyLoopSec(secVal);
+  if (ltip) { ltip.textContent = `轮播间隔已设为 ${state.loopSec} 秒`; ltip.classList.add('ok'); }
+
   // 收集所有已有门店的别名修改
   const items = Array.from($('manageList').querySelectorAll('.rn-row[data-code]')).filter(r => r.dataset.code).map(row => ({
     tenantCode: row.dataset.code,
@@ -835,7 +1235,7 @@ async function saveManage() {
     }
     mTip(`已保存 ${j.changed} 家门店名称`, true);
     setTimeout(() => {
-      closeStoreManageModal();
+      closeSettingsModal();
       loadAll();
     }, 600);
   } catch (e) { mTip('保存失败：' + e.message); }
@@ -957,24 +1357,180 @@ async function loadAll() {
   setStatus('正在读取后台八档经营数据…');
   state.cache.clear();
   state.rankCache.clear();
-  await Promise.all([loadStores(), loadReportList(), loadSelfcheck(), loadUpdateStatus()]);
+  await Promise.all([loadStores(), loadReportList(), loadSelfcheck(), loadUpdateStatus(), loadYearly()]);
   await Promise.all(PERIODS.map(p => fetchRange(p.key)));
-  // 主页数据出来后立刻在后台预加载大类中类明细（不阻塞首屏）
-  fetchSubAll(state.rankRange, state.rankStore);
-  renderHeaderStores();
+// 主页数据出来后立刻在后台预加载大类中类明细（不阻塞首屏）
+fetchSubAll(state.rankRange, state.rankStore);
+// 无论当前显示哪个模块，都把另一个模块的数据也预加载好，切换时无等待
+if (state.rankMode === 'rank') {
+  fetchSeasonStock(state.rankRange, state.rankStore);
+} else {
+  fetchRank(state.rankRange);
+}
+renderHeaderStores();
   renderRankTabs();
   renderSales();
   renderKpis();
+  renderYearChart();
   renderRank();
 
-  // 门店管理弹窗若仍开着，同步刷新列表，避免保存/删除后列表停在旧数据
-  const mm = $('manageMask');
-  if (mm && !mm.hidden) renderManageList();
-  const ok = PERIODS.every(p => state.cache.get(p.key));
-  setStatus(ok
-    ? `数据来源：后台八档经营数据 · 更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`
-    : '部分档位仍在后台取数，稍后点「刷新」即可');
-  loadXlsxReports();
+// 门店管理弹窗若仍开着，同步刷新列表，避免保存/删除后列表停在旧数据
+const mm = $('manageMask');
+if (mm && !mm.hidden) renderManageList();
+const ok = PERIODS.every(p => state.cache.get(p.key));
+setStatus(ok
+  ? `数据来源：后台八档经营数据 · 更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`
+  : '部分档位仍在后台取数，稍后点「刷新」即可');
+loadXlsxReports();
+}
+
+/* ---------- 弹窗：任意屏幕恒居中兜底 + 长按左键拖动 ----------
+   1) 居中兜底：CSS flex 居中是主路径；打开时实测弹窗中心与视口中心的偏差，
+      超过 2px（老内核不认 flex/inset 之类）就用绝对定位内联样式强制居中，
+      保证不管什么分辨率、缩放比例都显示在屏幕正中。
+   2) 长按拖动：在弹窗内按住左键约 150ms 进入拖动（输入框/按钮上不触发），
+      拖动中弹窗改为显式定位，始终锁在视口内；双击标题栏可复位居中。
+      关闭弹窗时清除内联定位，下次打开回到居中。 */
+const DRAG_HOLD_MS = 150;   // 长按多久算「想拖动」
+const DRAG_SLOP_PX = 8;     // 长按前允许的微小抖动
+
+function centerModalNow(modal) {
+  if (!modal) return;
+  modal.style.position = '';
+  modal.style.left = '';
+  modal.style.top = '';
+  modal.style.transform = '';
+  modal.style.margin = '';
+  const mask = modal.parentElement;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const r = modal.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  if (Math.abs(cx - vw / 2) <= 2 && Math.abs(cy - vh / 2) <= 2) return; // flex 已居中
+  // 遮罩本身没铺满视口（老内核 inset/flex 失效）：先强制铺满
+  if (mask) {
+    const mr = mask.getBoundingClientRect();
+    if (mr.width < vw - 1 || mr.height < vh - 1) {
+      mask.style.position = 'fixed';
+      mask.style.top = '0'; mask.style.left = '0';
+      mask.style.right = 'auto'; mask.style.bottom = 'auto';
+      mask.style.width = vw + 'px'; mask.style.height = vh + 'px';
+    }
+  }
+  // 弹窗强制视口居中
+  modal.style.position = 'fixed';
+  modal.style.left = Math.round((vw - r.width) / 2) + 'px';
+  modal.style.top = Math.round((vh - r.height) / 2) + 'px';
+  modal.style.margin = '0';
+}
+
+function clampModalInViewport(modal) {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const r = modal.getBoundingClientRect();
+  let left = r.left, top = r.top;
+  const maxL = Math.max(4, vw - r.width - 4);
+  const maxT = Math.max(4, vh - r.height - 4);
+  left = Math.min(Math.max(4, left), maxL);
+  top = Math.min(Math.max(4, top), maxT);
+  modal.style.left = Math.round(left) + 'px';
+  modal.style.top = Math.round(top) + 'px';
+}
+
+function makeModalDraggable(modal) {
+  if (!modal || modal.dataset.dragReady) return;
+  modal.dataset.dragReady = '1';
+  const head = modal.querySelector('.modal-head') || modal;
+  let holdTimer = null, armed = false, dragging = false;
+  let sx = 0, sy = 0, ox = 0, oy = 0;
+
+  const isControl = (t) => !!(t && t.closest &&
+    t.closest('button, input, textarea, select, a, label, .gs-track, .rename-list'));
+
+  const startDrag = () => {
+    const r = modal.getBoundingClientRect();
+    modal.style.position = 'fixed';
+    modal.style.margin = '0';
+    modal.style.left = Math.round(r.left) + 'px';
+    modal.style.top = Math.round(r.top) + 'px';
+    modal.style.transform = 'none';
+    ox = r.left; oy = r.top;
+    dragging = true;
+    modal.classList.add('dragging');
+    document.body.style.userSelect = 'none';
+  };
+
+  const onMove = (e) => {
+    // 长按还没到时间就先移动了：视为普通操作，取消本次长按
+    if (!dragging) {
+      if (holdTimer && (Math.abs(e.clientX - sx) > DRAG_SLOP_PX || Math.abs(e.clientY - sy) > DRAG_SLOP_PX)) {
+        clearTimeout(holdTimer); holdTimer = null;
+      }
+      return;
+    }
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const r = modal.getBoundingClientRect();
+    let left = ox + dx, top = oy + dy;
+    left = Math.min(Math.max(4, left), Math.max(4, vw - r.width - 4));
+    top = Math.min(Math.max(4, top), Math.max(4, vh - r.height - 4));
+    modal.style.left = Math.round(left) + 'px';
+    modal.style.top = Math.round(top) + 'px';
+    if (e.cancelable) e.preventDefault();
+  };
+
+  const endDrag = () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    armed = false;
+    if (dragging) {
+      dragging = false;
+      modal.classList.remove('dragging');
+      document.body.style.userSelect = '';
+    }
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', endDrag);
+  };
+
+  // 标题栏按住即拖（无需长按）；其余空白处长按 150ms 进入拖动（输入框/按钮/开关/门店列表除外）
+  modal.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || isControl(e.target)) return;
+    sx = e.clientX; sy = e.clientY;
+    if (holdTimer) clearTimeout(holdTimer);
+    if (e.target.closest && e.target.closest('.modal-head')) {
+      armed = true;
+      startDrag();
+    } else {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (Math.abs(e.clientX - sx) <= DRAG_SLOP_PX && Math.abs(e.clientY - sy) <= DRAG_SLOP_PX) {
+          armed = true;
+          startDrag();
+        }
+      }, DRAG_HOLD_MS);
+    }
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', endDrag);
+  });
+
+  // 双击标题栏：复位到屏幕正中
+  head.addEventListener('dblclick', (e) => {
+    if (isControl(e.target)) return;
+    centerModalNow(modal);
+  });
+
+  // 拖动过程中窗口变化（改分辨率/缩放）：锁回视口内
+  window.addEventListener('resize', () => {
+    if (modal.style.position === 'fixed') clampModalInViewport(modal);
+  });
+}
+
+/** 每次打开遮罩后调用：兜底居中 + 绑定拖动 */
+function prepMask(mask) {
+  if (!mask) return;
+  const modal = mask.querySelector('.modal');
+  if (!modal) return;
+  makeModalDraggable(modal);
+  // 等一帧布局生效再量
+  requestAnimationFrame(() => centerModalNow(modal));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1008,7 +1564,7 @@ document.addEventListener('DOMContentLoaded', () => {
     dirBtn.onclick = async () => {
       try {
         const j = await fetch('/api/report-dir', { method: 'POST' }).then(r => r.json()).catch(() => ({}));
-        if (j && j.ok) setStatus('报表目录：' + j.dir);
+        if (j && j.ok) setStatus('已打开报表目录：' + j.dir);
         else setStatus('报表目录：' + ((j && j.dir) || '未知') + '（自动打开失败，可手动前往）');
       } catch (e) { setStatus('打开报表目录失败：' + (e.message || e)); }
     };
@@ -1045,6 +1601,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const th = e.target.closest('thead th[data-range]');
     if (th) setSortRange(th.dataset.range);
   });
+  // 窗口尺寸变化时重新对齐年度卡右上角那组标签
+  window.addEventListener('resize', () => { alignYearHead(); syncFootWidth(); });
+  // 表格区内容盒尺寸变化（滚动条出现/消失、面板宽度变化）时同步合计栏宽度，保证两表列不错位
+  if (window.ResizeObserver) {
+    const twObs = document.querySelector('.table-wrap');
+    if (twObs) new ResizeObserver(() => syncFootWidth()).observe(twObs);
+  }
   // 大类点击展开/收起中类明细
   $('rankList').onclick = (e) => {
     const el = e.target.closest('[data-cat]');
@@ -1054,19 +1617,40 @@ document.addEventListener('DOMContentLoaded', () => {
     else state.rankOpen.add(name);
     renderRank();
   };
+  // 大类门店排名 / 类别库存 tab 切换
+  const phRight = document.querySelector('.ph-right');
+  if (phRight) {
+    phRight.onclick = (e) => {
+      const btn = e.target.closest('.mode-btn');
+      if (!btn) return;
+      const mode = btn.dataset.mode;
+      if (mode && mode !== state.rankMode) {
+        toggleAutoLoop(false);
+        switchRankMode(mode);
+      }
+    };
+  }
+  // 模块轮播与门店管理统一收纳在顶部 ⚙「系统设置」中
+  const loopSec = $('loopSec');
+  if (loopSec) loopSec.value = loadLoopSec();
+  const cfgLoopChk = $('cfgLoopChk');
+  if (cfgLoopChk) {
+    cfgLoopChk.checked = state.autoLoop;
+    cfgLoopChk.onchange = (e) => toggleAutoLoop(e.target.checked);
+  }
+  $('btnLoopCfg').onclick = openSettingsModal;
   $('btnAddStore').onclick = () => openStoreForm('add');
   $('fSave').onclick = saveStoreForm;
   $('fClose').onclick = closeStoreForm;
   $('fCancel').onclick = closeStoreForm;
   $('storeFormMask').onclick = (e) => { if (e.target === $('storeFormMask')) closeStoreForm(); };
-  $('btnManage').onclick = openStoreManageModal;
-  $('manageClose').onclick = closeStoreManageModal;
-  $('manageCancel').onclick = closeStoreManageModal;
+  $('manageClose').onclick = cancelSettingsModal;
+  $('manageCancel').onclick = cancelSettingsModal;
   $('manageSave').onclick = saveManage;
   $('btnCheckUpdate').onclick = checkUpdateFromManage;
   initAutoGenSwitch();
   $('manageList').onclick = onManageListClick;
-  $('manageMask').onclick = (e) => { if (e.target === $('manageMask')) closeStoreManageModal(); };
+  $('manageMask').onclick = (e) => { if (e.target === $('manageMask')) cancelSettingsModal(); };
   // 后台每 5 分钟补一次思迅首页数据；前端纯读本地、每分钟重绘一次，
   // 页面不会停在「打开瞬间」那一份（首轮件数/大类还没补齐时尤其明显）。
   setInterval(() => { loadAll().catch(() => { }); }, 60 * 1000);

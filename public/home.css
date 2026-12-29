@@ -79,10 +79,11 @@ body {
 .tbtn.add:hover { background: #ffc273; }
 .tbtn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; }
 .tbtn.primary:hover { background: #185bc4; }
+.tbtn.gear { padding: 6px 10px; font-size: 16px; line-height: 1; }
 
 /* ---------- 概览条 ---------- */
 .kpis {
-  flex: 0 0 auto; display: grid; grid-template-columns: 1.75fr 1.13fr 1.13fr .6fr;
+  flex: 0 0 auto; display: grid; grid-template-columns: 1.3fr 0.85fr 0.85fr 2fr;
   gap: 12px; padding: 16px 20px 4px;
 }
 .kpi {
@@ -185,6 +186,91 @@ body {
 .kpi-delta.up { color: #fff; background: #0c8a60; }
 .kpi-delta.down { color: #fff; background: #d93c42; }
 
+/* 年度销售柱状图：与本周/本月同排的第 4 卡，不另起一行，沿用深墨蓝＋铜金 */
+.kpi.year-chart {
+  grid-column: auto; min-height: 112px; padding: 11px 14px 9px;
+  justify-content: space-between; gap: 5px;
+}
+.yc-head { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; white-space: nowrap; min-height: 18px; }
+.yc-head .kpi-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; opacity: .88; }
+.yc-year { font-style: normal; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: rgba(255,212,121,.18); color: #ffd479; }
+/* 右上角「上年 / 在营门店 / 悬停提示」：JS 按「较去年」徽章的起点定位，右侧兜底 */
+.yc-head-right { position: absolute; top: 0; bottom: 0; right: 0; display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+/* 卡片太窄放不下时，右上角这组折到第二行靠右，不压住「年度销售」标题 */
+.yc-head.narrow { flex-wrap: wrap; row-gap: 2px; justify-content: flex-start; height: auto; }
+.yc-head.narrow .yc-head-right { position: static; margin-left: auto; flex-wrap: wrap; row-gap: 2px; }
+.yc-stores { font-size: 10px; color: #cfe0f5; opacity: .9; }
+/* 上年总销售：放在卡片右上角，与今年金额对照 */
+.yc-last {
+  font-size: 10px; color: #dbe8f7; border: 1px solid rgba(255,255,255,.16);
+  background: rgba(255,255,255,.08); border-radius: 6px; padding: 2px 7px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.yc-last i { font-style: normal; font-weight: 700; color: #fff; }
+/* 金额行：左边年度总额，右边数量 / 利润 / 利润率，同一行 */
+.yc-amount { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; row-gap: 4px; }
+.yc-amount-main { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; }
+.yc-amount b { font-size: 22px; line-height: 1.15; }
+.yc-amount .kpi-delta { margin: 0; padding: 2px 6px; font-size: 10px; }
+.year-bars {
+  flex: 0 0 auto; display: flex; align-items: flex-end; gap: 4px;
+  height: 56px; padding-top: 2px;
+}
+.yc-empty { width: 100%; text-align: center; font-size: 10px; opacity: .7; padding: 6px 0; }
+.yc-bar {
+  flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-end; gap: 2px; cursor: default;
+}
+/* 柱子轨道：金额直接写在柱体内部，底部仍保留月份刻度 */
+.yc-bar-track {
+  position: relative; width: 100%; flex: 1 1 auto; display: flex; align-items: flex-end;
+  border-bottom: 1px solid rgba(255,255,255,.16);
+}
+.yc-bar-fill {
+  position: relative; display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #4b8fd8 0%, #2b64a8 100%);
+  transition: height .25s ease, filter .15s;
+}
+.yc-bar:hover .yc-bar-fill { filter: brightness(1.22); }
+.yc-bar.now .yc-bar-fill { background: linear-gradient(180deg, #ffd479 0%, #f0932b 100%); }
+.yc-bar.empty .yc-bar-fill { background: rgba(255,255,255,.12); min-height: 2px; }
+/* 销售金额（万元缩写）：写在柱体内部，水平居中、贴柱底 */
+.yc-bar-amt {
+  position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%);
+  z-index: 1; font-size: 9px; line-height: 1; color: #fff; font-weight: 700;
+  letter-spacing: -.2px;
+  font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  text-shadow: 0 1px 1px rgba(6, 20, 44, .35);
+}
+.yc-bar.now .yc-bar-amt { color: #3d2404; text-shadow: none; }
+/* 矮柱子：柱体里放不下金额，挪到柱顶正上方显示 */
+.yc-bar.short .yc-bar-amt { bottom: calc(100% + 1px); color: #dbe8f7; text-shadow: none; }
+.yc-bar.short.now .yc-bar-amt { color: #ffd479; }
+.yc-bar.empty .yc-bar-amt { color: #8fb3d9; text-shadow: none; }
+.yc-bar-label { flex: 0 0 auto; font-size: 9px; line-height: 1; color: #8fb3d9; font-weight: 600; font-variant-numeric: tabular-nums; }
+.yc-bar.now .yc-bar-label { color: #ffd479; }
+/* 悬停看月浮层：以当前柱子中心为基准居中显示 */
+.yc-tip-pop {
+  position: fixed; z-index: 80; pointer-events: none;
+  transform: translateX(-50%);
+  background: #0f2342; color: #eaf2fd; border: 1px solid rgba(233, 178, 90, .75);
+  border-radius: 8px; padding: 7px 10px; font-size: 11px; line-height: 1.55;
+  box-shadow: 0 8px 22px rgba(6, 16, 36, .38);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.yc-tip-pop b { display: block; font-size: 11.5px; color: #ffd479; font-weight: 700; margin-bottom: 1px; }
+.yc-tip-pop i { font-style: normal; color: #9fbde0; }
+.yc-tip-pop em { font-style: normal; font-weight: 700; color: #fff; }
+.yc-tip-pop .tp-row { display: flex; gap: 10px; }
+/* 明细标签组（数量 / 利润 / 利润率）：跟在年度金额右侧一行 */
+.yc-detail { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.yc-tag {
+  font-size: 9.5px; color: #cfe0f5; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.07); border-radius: 6px; padding: 2px 6px;
+}
+.yc-tag i { font-style: normal; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+.yc-tip { font-size: 9px; color: #8fb3d9; opacity: .8; }
+
 /* ---------- 主区 ---------- */
 .grid {
   flex: 1; display: grid;
@@ -196,6 +282,8 @@ body {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   box-shadow: 0 1px 2px rgba(20,42,82,.04), 0 6px 18px rgba(20,42,82,.06);
 }
+/* 销售总览：面板撑满主区高度（与右侧排名面板齐平），合计栏固定在面板底部 */
+.panel.sales { align-self: stretch; max-height: 100%; }
 /* 面板头沿用顶部渐变色，左右两块各取一段，形成连贯又有区分的观感 */
 .ph {
   height: 52px; flex: 0 0 52px; padding: 0 16px;
@@ -209,27 +297,42 @@ body {
 .b1, .b2 { background: #e9b25a; }
 .hint { font-size: 11px; color: #a9c0dd; }
 .ph-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* 排名面板头部：两个 tab + 门店选择 + 自动轮流显示开关，强制单行不换行 */
+.rank .ph { height: 52px; min-height: 52px; padding: 0 14px; overflow: hidden; }
+.rank .ph .ph-right { width: 100%; justify-content: flex-start; gap: 12px; flex-wrap: nowrap; }
+.rank .ph .mode-wrap { gap: 6px; margin-left: 0; flex: 0 0 auto; }
+.rank .ph .mode-btn { padding: 6px 10px; font-size: 11px; }
+.loop-switch {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none;
+  font-size: 11px; color: #a9c0dd; white-space: nowrap; flex: 0 0 auto;
+}
+.loop-switch input[type="checkbox"] { width: 14px; height: 14px; accent-color: #e9b25a; cursor: pointer; margin: 0; }
+.loop-switch input[type="checkbox"]:checked + .gs-label { color: #e9b25a; font-weight: 600; }
 .rank-store-sel {
-  height: 28px; max-width: 132px; padding: 0 22px 0 8px; border-radius: 6px;
+  height: 28px; max-width: 156px; min-width: 0; flex: 0 1 auto; padding: 0 20px 0 8px; border-radius: 6px;
   border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.16); color: #fff;
-  font-size: 11px; outline: none; cursor: pointer;
+  font-size: 11px; outline: none; cursor: pointer; text-overflow: ellipsis;
 }
 .rank-store-sel option { color: #1f2a3a; background: #fff; }
 .sales-table thead th.pick.desc::after { content: '▼'; }
 .sales-table thead th.pick.asc::after { content: '▲'; }
 
 /* 销售总览表 */
-.table-wrap { flex: 1; overflow: auto; }
-.sales-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+/* 面板撑满主区高度：表头固定在上方，表格主体是唯一滚动区，合计栏单独一块钉在面板底部
+   （配合下方 legend），门店少时合计栏落在面板底边不留白边，门店多时滚动门店列表合计栏不动。 */
+.table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.sales-table { width: 100%; min-width: 980px; border-collapse: collapse; table-layout: fixed; }
 .sales-table th, .sales-table td {
   border-bottom: 1px solid #eef1f6; padding: 10px 3px;
   text-align: center; font-size: 12.5px;
+  border-right: 1px dashed rgba(61, 90, 134, .13);
 }
+.sales-table th:last-child, .sales-table td:last-child { border-right: 0; }
+.sales-table th.store-col, .sales-table td.store-col { border-right: 1px dashed rgba(61, 90, 134, .24); }
 .sales-table thead th {
   position: sticky; top: 0; z-index: 2;
   background: #f2f4f8; color: #3d5a86;
   font-size: 12px; font-weight: 600; border-bottom: 1px solid #dbe2ec; line-height: 1.3;
-  position: relative;
 }
 .sales-table thead th small { display: block; font-size: 10px; font-weight: 400; color: #8396b0; margin-top: 3px; }
 /* 表头七档 = 销售总览的排序档位：点哪档就按哪档金额排门店 */
@@ -291,9 +394,11 @@ body {
 .empty { text-align: center; color: #9aa9bd; padding: 32px 10px !important; font-size: 13px; }
 .empty.small { padding: 18px 6px !important; font-size: 12px; }
 
-/* 合计行：沿用头部渐变，固定在表格底部 */
+/* 合计行：独立表格钉在面板底部，不随门店列表滚动，也不会随门店数变化上下漂移 */
+.sales-foot-wrap { flex: 0 0 auto; overflow: hidden; overflow-x: auto; background: #14294c; }
+.sales-foot-wrap::-webkit-scrollbar { height: 0; }
+.sales-foot-table { background: #14294c; }
 .sales-table tfoot td {
-  position: sticky; bottom: 0; z-index: 3;
   background: #14294c !important;
   color: #fff; border-top: 1px solid #d9a441; border-bottom: 0;
   padding: 12px 5px;
@@ -310,7 +415,8 @@ body {
 .sales-table tfoot .cell-today .gp-inline { color: #ffd479; }
 .sales-table tfoot .delta.up { color: #8fe3cf; }
 .sales-table tfoot .delta.down { color: #ffb3a7; }
-.sales-table tfoot .store-cell { color: #fff; }
+.sales-table tfoot .store-cell { color: #fff; width: 186px; }
+.sales-table tfoot .cell-today { width: 128px; }
 .sum-label { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; }
 .sum-mark {
   width: 18px; height: 18px; border-radius: 5px; flex: 0 0 18px;
@@ -343,7 +449,6 @@ body {
 .rtab.on {
   background: #1b3a66; border-color: #1b3a66; color: #fff; font-weight: 600;
 }
-.rank-tip { font-size: 10px; color: #8896aa; padding: 8px 14px; border-bottom: 1px solid #e6ebf2; }
 .rank-list { flex: 1; overflow-y: auto; padding: 8px 12px 10px; background: #fafbfd; }
 .cat-card {
   border: 1px solid #e4e9f1; border-left: 3px solid #d9a04a;
@@ -454,20 +559,35 @@ body {
 
 /* ---------- 新增门店弹窗 ---------- */
 .mask {
-  position: fixed; inset: 0; z-index: 50;
-  background: rgba(15, 30, 55, .46); backdrop-filter: blur(2px);
-  display: flex; align-items: center; justify-content: center;
+  /* 不用 inset 简写：老内核浏览器不认，遮罩会塌到文档流最左边（不同屏幕位置还不一样）。
+     四边长属性 + JS 兜底，保证任何屏幕尺寸/比例都恒视口居中。 */
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 50;
+  background: rgba(15, 30, 55, .46);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  display: -webkit-box; display: -ms-flexbox; display: flex;
+  -webkit-box-align: center; -ms-flex-align: center; align-items: center;
+  -webkit-box-pack: center; -ms-flex-pack: center; justify-content: center;
 }
 .mask[hidden] { display: none; }
 .modal {
   width: 430px; max-width: calc(100vw - 30px);
   background: #fff; border-radius: 15px; overflow: hidden;
   box-shadow: 0 18px 50px rgba(15,30,55,.28);
+  /* 弹窗内禁止选中文字：长按拖动时不被文字选择抢占（输入框不受影响） */
+  -webkit-user-select: none; user-select: none;
 }
+.modal input, .modal textarea { -webkit-user-select: text; user-select: text; }
 .modal-head {
   padding: 16px 20px 12px; display: flex; align-items: center; justify-content: space-between;
   background: linear-gradient(180deg, #1a335c 0%, #132a4e 100%); color: #fff;
+  cursor: move; /* 长按标题栏可拖动弹窗 */
+  -webkit-user-select: none; user-select: none;
 }
+.modal.dragging { opacity: .97; box-shadow: 0 26px 64px rgba(15,30,55,.42); cursor: moving; }
+.modal.dragging .modal-head { cursor: moving; }
 .modal-head h3 { margin: 0; font-size: 16px; }
 .x { border: 0; background: transparent; color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
 .modal-desc { margin: 14px 20px 4px; font-size: 12px; color: #7c8ba1; line-height: 1.6; }
@@ -479,6 +599,7 @@ body {
   font-size: 13px; color: #1f2937; outline: none; background: #fbfcff;
 }
 .form input:focus, .admin-row input:focus { border-color: #1f6feb; background: #fff; box-shadow: 0 0 0 3px rgba(31,111,235,.1); }
+.form #loopSec.loop-sec { width: 140px; font-variant-numeric: tabular-nums; }
 .admin-row { margin: 6px 20px 0; padding: 10px; border: 1px dashed #f0c98a; border-radius: 9px; background: #fffaf1; display: flex; gap: 8px; align-items: flex-end; }
 .admin-row[hidden] { display: none; }
 .admin-row label { flex: 1; }
@@ -497,6 +618,41 @@ body {
 .gen-switch input:focus-visible + .gs-track { outline: 2px solid rgba(31,111,235,.45); outline-offset: 2px; }
 .gen-state { font-size: 11.5px; color: #94a3b8; }
 .modal-foot .tbtn:not(.primary) { background: #fff; border-color: #dfe6f0; color: #64748b; }
+
+/* ⚙ 系统设置中心：模块轮播 + 门店管理 + 后续扩展设置，统一收纳在一个弹窗 */
+.settings-modal { width: 520px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
+.settings-modal .modal-head { flex: 0 0 auto; }
+.settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.set-sec { padding: 14px 20px 6px; border-bottom: 1px solid #eef2f8; }
+.set-sec:last-child { border-bottom: 0; }
+.set-sec-hd { font-size: 13px; font-weight: 700; color: #1b3a66; display: flex; align-items: center; gap: 7px; }
+.set-sec-hd::before { content: ''; width: 3px; height: 13px; border-radius: 2px; background: #e9b25a; }
+.set-sec-desc { margin: 6px 0 4px; font-size: 11.5px; color: #7c8ba1; line-height: 1.55; }
+.set-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 8px 0 2px; }
+.cfg-sec { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #334155; font-weight: 600; }
+.cfg-sec input { width: 86px; padding: 7px 9px; border: 1px solid #dbe2ec; border-radius: 8px; font-size: 13px; color: #1f2937; background: #fbfcff; outline: none; font-variant-numeric: tabular-nums; }
+.cfg-sec input:focus { border-color: #1f6feb; background: #fff; box-shadow: 0 0 0 3px rgba(31,111,235,.1); }
+.settings-modal .rename-list { max-height: 230px; padding-left: 0; padding-right: 0; }
+.settings-modal .modal-foot { flex: 0 0 auto; }
+.settings-modal .gen-row { padding-left: 0; padding-right: 0; }
+.settings-modal .form-tip { margin-left: 0; margin-right: 0; }
+.cfg-loop-switch input:checked + .gs-track { background: #e9b25a; }
+
+/* 紧凑分区：标题内联，单行放下，整体高度压到原先一半以内 */
+.set-sec.compact { padding: 7px 20px; border-bottom: 1px solid #eef2f8; }
+.set-sec.compact:last-child { border-bottom: 0; }
+.set-sec.compact .set-line {
+  display: flex; align-items: center; gap: 14px; flex-wrap: nowrap; min-height: 30px;
+}
+.set-sec.compact .set-sec-hd.inline {
+  flex: 0 0 auto; font-size: 12px; gap: 5px;
+}
+.set-sec.compact .set-sec-hd.inline::before { width: 3px; height: 12px; }
+.set-sec.compact .gen-switch { flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.set-sec.compact .gen-state { flex: 1 1 auto; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-sec.compact .cfg-sec { margin-left: auto; flex: 0 0 auto; font-size: 12px; white-space: nowrap; }
+.set-sec.compact .cfg-sec input { width: 64px; padding: 5px 8px; }
+.set-sec.compact .form-tip { flex: 0 1 auto; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* 门店编辑窗口：名称 + 删除 */
 .rename-list { padding: 8px 20px 4px; max-height: 340px; overflow-y: auto; }
@@ -569,42 +725,23 @@ body {
 .up-state.err { border-color: #f4cfc9; background: #fff6f4; }
 .up-state.err .up-prog-top { color: #c0523f; }
 
-/* 窄一些的桌面：对比卡三段式需要更宽，概览条改两列，主卡独占一行 */
-@media (min-width: 1051px) and (max-width: 1400px) {
-  .kpis { grid-template-columns: repeat(2, 1fr); }
-  .kpi.hero { grid-column: 1 / -1; }
-}
-@media (max-width: 1280px) {
-  .grid { grid-template-columns: minmax(520px, 1fr) 430px; }
-  .sales-table th.store-col { width: 178px; }
-}
-@media (max-width: 1050px) {
-  .top { flex-wrap: wrap; height: auto; padding: 10px 14px; }
-  .store-strip { order: 3; flex-basis: 100%; }
-  .kpis { grid-template-columns: repeat(2, 1fr); }
-  .kpi.hero { grid-column: 1 / -1; }
-  .grid { grid-template-columns: 1fr; grid-template-rows: minmax(320px, 48vh) minmax(320px, 1fr); }
-}
-@media (max-width: 640px) {
-  .grid { grid-template-rows: 340px 400px; padding: 10px; }
-  .sales-table th, .sales-table td { padding: 8px 3px; font-size: 11px; }
-  .sales-table th.store-col, .sales-table td.store-cell { width: 92px; }
-  .sales-table thead th.h-today { width: 112px; }
-  .gp-inline i { display: none; }
-  .kpi.k1.hero { grid-template-columns: 1fr; row-gap: 6px; }
-  .hero-side { align-items: flex-start; }
-  .hero-sub { margin: 0; justify-content: flex-start; }
-  .kpi.hero b { font-size: 38px; }
-  .rank-tabs { grid-template-columns: repeat(4, 1fr); }
-}
+/* 任意窗口尺寸都保持设计布局（左主区 + 右侧 470px 面板、KPI 四卡一行）；
+   窗口窄于布局最小宽度时整体出横向滚动条，不再把布局重排打乱 */
+body { overflow-x: auto; min-width: 1124px; }
 
 /* ---------- 使用声明（页脚常驻 + 每日首次确认遮罩） ---------- */
 .foot-notice { color: #a5671a; font-weight: 700; letter-spacing: .6px; white-space: nowrap; }
 .notice-mask {
-  position: fixed; inset: 0; z-index: 9999;
+  position: fixed;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 9999;
   background: rgba(10, 22, 44, .72);
   -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
-  display: flex; align-items: center; justify-content: center; padding: 24px;
+  display: -webkit-box; display: -ms-flexbox; display: flex;
+  -webkit-box-align: center; -ms-flex-align: center; align-items: center;
+  -webkit-box-pack: center; -ms-flex-pack: center; justify-content: center;
+  padding: 24px;
 }
 .notice-mask[hidden] { display: none; }
 .notice-card {
@@ -624,3 +761,98 @@ body {
   letter-spacing: .5px; cursor: pointer;
 }
 .notice-btn:hover { background: #0e2140; }
+
+/* ---------- 大类门店排名 / 类别库存 tab 切换 ---------- */
+.mode-wrap {
+  display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  font-size: 11px; color: #8896aa; min-width: 0;
+}
+.mode-btn {
+  position: relative;
+  border: 1px solid #e0e6ef; border-radius: 7px; background: #fff;
+  color: #5b6f8c; font-size: 11px; padding: 6px 10px; cursor: pointer;
+  white-space: nowrap; transition: background .15s, border-color .15s, color .15s;
+}
+.mode-btn:hover { border-color: #b9c8dd; color: #1d3a63; }
+.mode-btn.on {
+  background: #1b3a66; border-color: #1b3a66; color: #fff; font-weight: 600;
+}
+/* 激活模块对应一条铜金分割线，与面板头底边黄线衔接，切换 tab 时跟随移动 */
+.mode-btn.on::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -9px; height: 2px;
+  background: #e9b25a; border-radius: 1px;
+}
+
+/* 内容区：两个 tab 共用，只显示当前模块 */
+.rank-content { display: none; flex-direction: column; min-height: 0; }
+.rank-content.on { display: flex; }
+
+.stock-list { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; background: #f4f7fb; }
+
+/* 季节销售与库存表：完全照搬门店数据大屏排版，仅改主页深蓝配色；表头固定、列宽固定、字号放大，9 列全显不越界 */
+.season-tbl-wrap { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 10px; }
+.season-tbl { width: 100%; min-width: 450px; table-layout: fixed; border-collapse: separate; border-spacing: 0 3px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.season-tbl thead th {
+  position: sticky; top: 0; z-index: 3; background: #e8eef7; color: #1b3a66;
+  font-weight: 600; font-size: 10.5px; height: 30px; padding: 0 2px; text-align: center; white-space: nowrap;
+  border-bottom: 1px solid #cbd8e8;
+  border-right: 1px dashed rgba(27, 58, 102, .16);
+}
+.season-tbl thead th:last-child { border-right: 0; }
+.season-tbl thead th:nth-child(1) { width: 8%; }
+.season-tbl thead th:nth-child(2) { width: 10%; text-align: left; padding-left: 8px; }
+.season-tbl thead th:nth-child(3) { width: 14%; }
+.season-tbl thead th:nth-child(4) { width: 9%; }
+.season-tbl thead th:nth-child(5) { width: 13%; }
+.season-tbl thead th:nth-child(6) { width: 12%; }
+.season-tbl thead th:nth-child(7) { width: 9%; }
+.season-tbl thead th:nth-child(8) { width: 10%; }
+.season-tbl thead th:nth-child(9) { width: 15%; }
+.season-tbl tbody td {
+  padding: 5px 2px; text-align: center; white-space: nowrap; color: #e4eefc;
+  border: 0; border-right: 1px dashed rgba(255, 255, 255, .14);
+}
+.season-tbl tbody td:last-child { border-right: 0; }
+/* 季节单元格统一按类名左对齐：大类首行带 rowspan 的类别列会让季节 td 变成第 1 个子节点，
+   用 nth-child(2) 会导致每个大类只有「春」左对齐、夏秋冬居中而错位 */
+.season-tbl tbody td.season-cell { text-align: left; padding-left: 8px; }
+.season-tbl tbody td.cat-cell {
+  text-align: center; vertical-align: middle; font-size: 12px; font-weight: 700; color: #fff;
+  letter-spacing: .5px; border-right: 1px dashed rgba(255,255,255,.26);
+}
+/* 6 阶深墨蓝系：同明度、色相微错开，相邻大类可辨又不跳脱主页风格 */
+.season-tbl tbody.cat-block.c0 { background: #1b3a66; } /* 深墨蓝 */
+.season-tbl tbody.cat-block.c1 { background: #2c3d78; } /* 深靛蓝 */
+.season-tbl tbody.cat-block.c2 { background: #115473; } /* 深青蓝 */
+.season-tbl tbody.cat-block.c3 { background: #2f4b59; } /* 深石板蓝 */
+.season-tbl tbody.cat-block.c4 { background: #373057; } /* 深藏紫蓝 */
+.season-tbl tbody.cat-block.c5 { background: #1b4a5e; } /* 深湖蓝 */
+.season-tbl tbody tr.cat-sum td { background: #102542; color: #fff; font-weight: 700; }
+.season-tbl tbody tr.cat-sum td.sum-label { text-align: left; color: #e9b25a; }
+/* 无季节属性大类的单行汇总：保留该大类的色块底色，不套深色小计底 */
+.season-tbl tbody tr.cat-sum.solo td { background: transparent; }
+.season-tbl tbody tr.cat-sum.solo td.cat-cell { font-size: 12px; }
+/* 整表列汇总行：紧接表头下方、顶部固定，深墨蓝底 + 铜金顶边 */
+.season-tbl thead tr.grand-total td {
+  position: sticky; top: 30px; z-index: 2;
+  background: #0e2240; color: #fff; font-weight: 700; font-size: 11.5px;
+  height: 28px; padding: 0 2px; text-align: center; border: 0;
+  border-top: 2px solid #e9b25a;
+  border-right: 1px dashed rgba(255, 255, 255, .16);
+}
+.season-tbl thead tr.grand-total td:last-child { border-right: 0; }
+.season-tbl thead tr.grand-total td.gt-label { text-align: left; color: #e9b25a; font-size: 12px; letter-spacing: .5px; }
+.sea-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  margin-right: 3px; vertical-align: 1px; background: #9fb4cf;
+}
+.sea-dot.d-spring { background: #4dd483; }
+.sea-dot.d-summer { background: #ff6b6b; }
+.sea-dot.d-autumn { background: #ffa53d; }
+.sea-dot.d-winter { background: #3ea0ff; }
+
+/* 空状态 */
+.stock-empty { text-align: center; color: #9aa9bd; padding: 32px 10px !important; font-size: 13px; }
+
+/* 底部合计栏（库存模式复用） */
+.stock-foot { flex: 0 0 30px; border-top: 1px solid #e6ebf2; padding: 0 14px; display: flex; align-items: center; font-size: 10px; color: #8896aa; background: #f2f4f8; }

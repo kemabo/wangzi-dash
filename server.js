@@ -11,7 +11,7 @@ const sea = (() => { try { return require('node:sea'); } catch (e) { return null
 const IS_SEA = !!(sea && sea.isSea());
 const saver = require('./lib/saver');
 const { login: erpLogin } = require('./lib/session');
-const { openLoggedInPage, openLocalPage, openLoginPage } = require('./lib/browser');
+const { openLoggedInPage, openLocalFolderTab, openLocalPage, openLoginPage } = require('./lib/browser');
 const dailyXlsx = require('./lib/daily-xlsx');
 
 // ---------------- 屏保模式参数（Windows 屏幕保护程序约定） ----------------
@@ -627,6 +627,93 @@ const SEA_ASSETS = new Set([
   'public/m/core.js', 'public/m/presets.js', 'public/m/sample-data.js',
 ]);
 
+// ---------------- 报表目录窗口还原置前 ----------------
+// 只负责「最小化则还原 + 置到最前」，绝不修改窗口大小与位置：
+// Windows 资源管理器自己会记住用户手动调整过的自定义几何，打开即按自定义显示。
+// 旧版整形脚本会强制设回固定矩形，造成"先自定义、马上跳回固定"的闪动，已移除。
+let _shapeChild = null;
+let _shapeBusy = false;
+let _shapeBusyUntil = 0;
+function explorerWinPsExe() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+// 报表目录窗口还原置前脚本：等待窗口出现 → 最小化则 SW_RESTORE → 置前，不改任何几何。
+function explorerPositionScript(name, geomFile) {
+  return '$ErrorActionPreference = "SilentlyContinue"\n'
+    + 'Add-Type -MemberDefinition \'[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int c);[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int cx,int cy,uint f);[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h,bool f);[DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,uint e);[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr h, ref P p);[DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr h, ref P p);public struct P{public uint len;public uint f1;public uint show;public int px;public int py;public int f5;public int f6;public int nL;public int nT;public int nR;public int nB;}public static string Place(IntPtr h){P p;p.len=(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(P));p.f1=0;p.show=0;p.px=0;p.py=0;p.f5=0;p.f6=0;p.nL=0;p.nT=0;p.nR=0;p.nB=0;if(!GetWindowPlacement(h,ref p))return "";return p.nL+","+p.nT+","+p.nR+","+p.nB;}public static bool SetPlace(IntPtr h,int l,int t,int r,int b){P p;p.len=(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(P));p.f1=0;p.show=0;p.px=0;p.py=0;p.f5=0;p.f6=0;p.nL=0;p.nT=0;p.nR=0;p.nB=0;GetWindowPlacement(h,ref p);p.nL=l;p.nT=t;p.nR=r;p.nB=b;return SetWindowPlacement(h,ref p);}\' -Name U -Namespace W32 | Out-Null\n'
+    + '$name = ' + JSON.stringify(name) + '\n'
+    + '$geomFile = ' + JSON.stringify(geomFile) + '\n'
+    // 诊断 trace：关键节点落盘到 report-dir-window.json.trace，脚本异常退出时一眼定位
+    + '$traceFile = $geomFile + ".trace"\n'
+    + 'try { Set-Content -LiteralPath $traceFile -Value ("START " + (Get-Date -Format "HH:mm:ss")) -Encoding UTF8 } catch { }\n'
+    + 'trap { try { Add-Content -LiteralPath $traceFile -Value ("ERR " + $_.Exception.Message) -Encoding UTF8 } catch { }; exit 1 }\n'
+    // explorer 由 Node 立即拉起，本脚本并行运行。等窗口出现（COM 优先，Get-Process 标题兜底）。
+    // 中文路径在 LocationURL 里是百分号编码，必须用文件夹真实路径 Document.Folder.Self.Path 匹配，
+    // LocationURL 解码后再兜一层；Get-Process 标题对文件夹窗口不可靠，只作最后兜底
+    + '$sh = $null\n'
+    + 'try { $sh = New-Object -ComObject Shell.Application } catch { }\n'
+    // 通知 Node：脚本已就绪（explorer 已由 Node 立即拉起，这里仅作诊断标记）
+    + 'Write-Output "READY"\n'
+    + 'try { Add-Content -LiteralPath $traceFile -Value ("READY " + (Get-Date -Format "HH:mm:ss")) -Encoding UTF8 } catch { }\n'
+    + '$end = (Get-Date).AddSeconds(10)\n'
+    + '$h = [IntPtr]::Zero\n'
+    + 'while ((Get-Date) -lt $end) {\n'
+    + '  Start-Sleep -Milliseconds 50\n'
+    + '  if ($sh) {\n'
+    // 管理员权限下 Shell.Application 的 .Windows() 可能抛终止性异常（会导致整个脚本崩掉），
+    // 必须就地兜底：COM 枚举失败就永久降级到 Get-Process 标题匹配
+    + '    $w = $null\n'
+    + '    try { $w = $sh.Windows() | Where-Object { $fp = ""; try { $fp = [string]$_.Document.Folder.Self.Path } catch { }; $lu = ""; try { $lu = [System.Uri]::UnescapeDataString([string]$_.LocationURL) } catch { }; ($fp -like ("*" + $name + "*")) -or ($lu -like ("*" + $name + "*")) } | Select-Object -First 1 } catch { $sh = $null }\n'
+    + '    if ($w) { $h = [IntPtr][long]$w.HWND; try { Add-Content -LiteralPath $traceFile -Value ("FOUND-COM " + $h) -Encoding UTF8 } catch { }; break }\n'
+    + '  }\n'
+    + '  $p = Get-Process explorer -ErrorAction SilentlyContinue | '
+    + 'Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like ("*" + $name + "*") } | Select-Object -First 1\n'
+    + '  if ($p) { $h = $p.MainWindowHandle; try { Add-Content -LiteralPath $traceFile -Value ("FOUND-PROC " + $h) -Encoding UTF8 } catch { }; break }\n'
+    + '}\n'
+    // 没等到新窗口：可能 explorer 复用了已打开的窗口，兜底再找一次；仍没有就退出
+    + 'if ($h -eq [IntPtr]::Zero) {\n'
+    + '  if ($sh) { try { $w2 = $sh.Windows() | Where-Object { $fp = ""; try { $fp = [string]$_.Document.Folder.Self.Path } catch { }; $lu = ""; try { $lu = [System.Uri]::UnescapeDataString([string]$_.LocationURL) } catch { }; ($fp -like ("*" + $name + "*")) -or ($lu -like ("*" + $name + "*")) } | Select-Object -First 1; if ($w2) { $h = [IntPtr][long]$w2.HWND } } catch { $sh = $null } }\n'
+    + '  if ($h -eq [IntPtr]::Zero) { $p2 = Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like ("*" + $name + "*") } | Select-Object -First 1; if ($p2) { $h = $p2.MainWindowHandle } }\n'
+    + '  if ($h -eq [IntPtr]::Zero) { try { Add-Content -LiteralPath $traceFile -Value "NOWIN" -Encoding UTF8 } catch { }; exit 0 }\n'
+    + '  try { Add-Content -LiteralPath $traceFile -Value ("CLAIM " + $h) -Encoding UTF8 } catch { }\n'
+    + '}\n'
+    // 只做还原与置前，绝不修改窗口大小/位置：
+    // Windows 资源管理器自己会记住用户手动调整过的自定义几何，打开瞬间即按自定义显示；
+    // 旧版整形脚本把窗口强制改回固定矩形，造成"先自定义、马上跳回固定"的肉眼闪动，已彻底移除。
+    + 'if ([W32.U]::IsIconic($h) -or -not [W32.U]::IsWindowVisible($h)) { [W32.U]::ShowWindowAsync($h, 9) | Out-Null; Start-Sleep -Milliseconds 60 }\n'
+    + 'try { Add-Content -LiteralPath $traceFile -Value "RESTORE-ONLY" -Encoding UTF8 } catch { }\n'
+    // 置到最前：ALT 键模拟解锁前台限制 + SwitchToThisWindow 兜底
+    + 'if ([W32.U]::GetForegroundWindow() -ne $h) { [W32.U]::keybd_event(0x12, 0, 0, 0) | Out-Null; [W32.U]::SetForegroundWindow($h) | Out-Null; [W32.U]::keybd_event(0x12, 0, 2, 0) | Out-Null; Start-Sleep -Milliseconds 100 }\n'
+    + 'if ([W32.U]::GetForegroundWindow() -ne $h) { [W32.U]::SwitchToThisWindow($h, $true) }\n'
+    + 'try { Add-Content -LiteralPath $traceFile -Value ("EXIT " + (Get-Date -Format "HH:mm:ss")) -Encoding UTF8 } catch { }\n'
+    + 'exit 0';
+}
+// 启动「还原置前」脚本（与 explorer 并行运行），3 秒内去重，避免连点叠开多个脚本。
+// onReady 保留兼容旧调用（现 caller 传 null，explorer 已由 handler 立即拉起）。
+function positionExplorerWindow(name, geomFile, onReady) {
+  const fire = () => { if (typeof onReady === 'function') { try { onReady(); } catch (e) { } } };
+  const busy = _shapeBusy && (_shapeChild || Date.now() < _shapeBusyUntil);
+  if (busy) {
+    try { log('报表目录置前脚本已在运行，跳过重复启动'); } catch (e) { }
+    fire();
+    return;
+  }
+  _shapeBusy = true;
+  _shapeBusyUntil = Date.now() + 3000;
+  try {
+    const c = spawn(explorerWinPsExe(),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', explorerPositionScript(name, geomFile)],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    _shapeChild = c;
+    c.once('close', () => { _shapeChild = null; _shapeBusy = false; _shapeBusyUntil = 0; });
+    c.once('error', () => { _shapeChild = null; _shapeBusy = false; _shapeBusyUntil = 0; });
+    c.unref();
+  } catch (e) {
+    _shapeChild = null; _shapeBusy = false; _shapeBusyUntil = 0;
+  }
+  fire();
+}
+
 function serveStatic(req, res, urlPath) {
   // /m 是手机版入口（手机浏览器打开大屏电脑的 /m 即可，可「添加到主屏幕」当 App 用）
   // 先补上尾斜杠：页面里用的是相对路径 /m/app.css，基准目录必须是 /m/ 而不是 /
@@ -748,8 +835,8 @@ function rebuildAllRanges() {
 }
 
 // ---------------- 年度月度数据（年度柱状图专用） ----------------
-// 走的是一条独立轻量通道：每家门店只发一次请求，取回今年 1 月 1 日至今的日销售。
-// 每天只需要抓一次，白天频繁刷 today 时不会跟着重复联网。
+// 增量缓存策略：已完结月份只抓一次、永久落盘复用；当前月按天补齐缺失日（通常只拉昨天），
+// 与本地 yearly-daily.json 合并后重建月度汇总。白天频繁刷 today 不会重复联网。
 const yearlyState = { payload: null, updatedAt: 0, day: '', busy: false };
 const yearlyFile = () => path.join(DATA_DIR, 'yearly.json');
 
@@ -827,6 +914,58 @@ function saveYearlyDaily(results) {
     fs.writeFileSync(path.join(DATA_DIR, 'yearly-daily.json'),
       JSON.stringify({ year: new Date().getFullYear(), updatedAt: Date.now(), days }), 'utf8');
   } catch (e) { /* 写盘失败不影响年度主流程 */ }
+}
+
+/** 读取已缓存的「门店 × 日」明细，还原成 buildYearly 需要的 results 形态 */
+function loadYearlyDaily() {
+  try {
+    const year = new Date().getFullYear();
+    const o = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'yearly-daily.json'), 'utf8'));
+    if (!o || o.year !== year || !o.days) return [];
+    const byCode = new Map();
+    for (const [date, stores] of Object.entries(o.days)) {
+      for (const [code, v] of Object.entries(stores || {})) {
+        if (!byCode.has(code)) byCode.set(code, {
+          tenantCode: code, alias: (v && v.name) || code, year, ok: true, daily: [],
+        });
+        byCode.get(code).daily.push({
+          date,
+          saleAmount: Number(v.sale) || 0, saleQty: Number(v.qty) || 0,
+          grossProfit: Number(v.profit) || 0, costAmount: Number(v.cost) || 0,
+        });
+      }
+    }
+    return Array.from(byCode.values()).map(r => {
+      r.daily.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      return r;
+    });
+  } catch (e) { return []; }
+}
+
+/** 合并历史缓存与增量结果：同一门店同一天以新拉的数据覆盖，避免重算重复计数 */
+function mergeYearlyDaily(base, inc) {
+  const byCode = new Map();
+  const put = (r) => {
+    if (!r || !r.ok) return;
+    const code = String(r.tenantCode || '');
+    if (!code) return;
+    if (!byCode.has(code)) byCode.set(code, new Map());
+    const days = byCode.get(code);
+    for (const d of (r.daily || [])) {
+      const date = String(d.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      days.set(date, d);
+    }
+  };
+  for (const r of base || []) put(r);
+  for (const r of inc || []) put(r);
+  return Array.from(byCode.entries()).map(([code, days]) => ({
+    tenantCode: code,
+    alias: ((inc || []).find(r => r && String(r.tenantCode) === code) || {}).alias
+      || ((base || []).find(r => r && String(r.tenantCode) === code) || {}).alias || code,
+    year: new Date().getFullYear(), ok: true,
+    daily: Array.from(days.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(e => e[1]),
+  }));
 }
 
 function aliasMap() {
@@ -965,6 +1104,212 @@ function archiveDailyReport(rangeKey = 'today', dateOverride = '') {
 const PORTAL_RANGES = ['today', 'yesterday', 'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth', 'thisYear', 'lastYear'];
 
 /**
+ * 类别库存表销售口径校准：
+ * 旧版 seasonTable 来自大屏全量快照（更新慢、与首页实时口径差数倍），
+ * 而销售总览 / KPI / 顶部门店条 / 大类门店排名全部来自思迅首页 homePayloads。
+ * 这里把 seasonTable 的销售四列（销售金额、销售数量、成本金额、毛利）
+ * 按 homePayloads 的大类 × 门店权威值重算，季节行按旧快照的季节占比分摊，
+ * 保证「类别库存」表与主页其余模块、与所选门店的销售额完全一致；
+ * 库存两列（库存数量、库存金额）只有大屏快照提供，保持原值不变。
+ */
+function alignSeasonSalesToHome(rangeKey, seasonTable) {
+  const p = PORTAL_STANDALONE && homePayloads.get(rangeKey);
+  if (!p || !seasonTable || !Array.isArray(seasonTable.groups)) return seasonTable;
+  const norm = (s) => String(s || '').replace(/\s+/g, '').trim();
+  const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+  const SALES = ['saleAmount', 'saleQty', 'costAmount', 'grossProfit'];
+  const zero = () => ({ saleAmount: 0, saleQty: 0, costAmount: 0, grossProfit: 0 });
+
+  // 首页权威口径：大类 -> 门店 -> { amount, qty, gross }
+  const home = new Map();
+  const tenantTotal = new Map();
+  for (const t of (p.tenants || [])) tenantTotal.set(String(t.tenantCode), Number(t.saleAmount) || 0);
+  for (const c of (p.categories || [])) {
+    const k = norm(c.name);
+    if (!home.has(k)) home.set(k, new Map());
+    const m = home.get(k);
+    for (const [code, v] of Object.entries(c.byStore || {})) {
+      const o = m.get(String(code)) || { amount: 0, qty: 0, gross: 0 };
+      o.amount += Number(v.amount) || 0;
+      o.qty += Number(v.qty) || 0;
+      o.gross += Number(v.gross) || 0;
+      m.set(String(code), o);
+    }
+  }
+  // 门店总额里未落到任何类别的尾差补进「未分类」，保证整表合计与首页总额严格相等
+  const catSum = new Map();
+  for (const m of home.values()) {
+    for (const [code, o] of m) catSum.set(code, (catSum.get(code) || 0) + o.amount);
+  }
+  for (const [code, amt] of tenantTotal) {
+    const diff = amt - (catSum.get(code) || 0);
+    if (Math.abs(diff) > 0.01) {
+      if (!home.has('未分类')) home.set('未分类', new Map());
+      const m = home.get('未分类');
+      const o = m.get(code) || { amount: 0, qty: 0, gross: 0 };
+      o.amount += diff;
+      m.set(code, o);
+    }
+  }
+
+  const groups = seasonTable.groups.map(g => {
+    const rows = (g.rows || []).map(r => Object.assign({}, r, { byStore: Object.assign({}, r.byStore || {}) }));
+    const hm = home.get(norm(g.name)) || new Map();
+    const totalByStore = Object.assign({}, g.totalByStore || {});
+    const codes = new Set(hm.keys());
+    for (const r of rows) for (const code of Object.keys(r.byStore)) codes.add(code);
+    for (const code of codes) {
+      const target = hm.get(code) || { amount: 0, qty: 0, gross: 0 };
+      let weights = rows.map(r => Number((r.byStore && r.byStore[code] || {}).saleAmount) || 0);
+      let wsum = weights.reduce((a, b) => a + b, 0);
+      if (wsum <= 0) {
+        weights = rows.map(r => Number(r.saleAmount) || 0);
+        wsum = weights.reduce((a, b) => a + b, 0);
+      }
+      if (wsum <= 0) { weights = rows.map((_, i) => i === 0 ? 1 : 0); wsum = 1; }
+      rows.forEach((r, i) => {
+        const o = Object.assign(zero(), r.byStore[code] || {});
+        const w = weights[i] / wsum;
+        o.saleAmount = r2(target.amount * w);
+        o.saleQty = r2(target.qty * w);
+        o.grossProfit = r2(target.gross * w);
+        o.costAmount = r2(o.saleAmount - o.grossProfit);
+        r.byStore[code] = o;
+      });
+      const so = Object.assign(zero(), totalByStore[code] || {});
+      so.saleAmount = r2(target.amount);
+      so.saleQty = r2(target.qty);
+      so.grossProfit = r2(target.gross);
+      so.costAmount = r2(so.saleAmount - so.grossProfit);
+      totalByStore[code] = so;
+    }
+    for (const r of rows) {
+      for (const f of SALES) r[f] = 0;
+      for (const o of Object.values(r.byStore)) for (const f of SALES) r[f] += Number(o[f]) || 0;
+      for (const f of SALES) r[f] = r2(r[f]);
+    }
+    const total = Object.assign(zero(), g.total || {});
+    for (const f of SALES) total[f] = 0;
+    for (const r of rows) for (const f of SALES) total[f] += Number(r[f]) || 0;
+    for (const f of SALES) total[f] = r2(total[f]);
+    return Object.assign({}, g, { rows, total, totalByStore });
+  });
+
+  // 首页有销售、旧快照里没有的大类：补一行不分季节，库存为 0
+  for (const [k, m] of home) {
+    if (groups.some(g => norm(g.name) === k)) continue;
+    const old = (seasonTable.groups || []).find(g => norm(g.name) === k);
+    const row = Object.assign(zero(), { key: 'none', season: '未分类', stockQty: 0, stockCost: 0, byStore: {} });
+    const totalByStore = {};
+    for (const [code, o] of m) {
+      const b = Object.assign(zero(), {
+        saleAmount: r2(o.amount), saleQty: r2(o.qty),
+        grossProfit: r2(o.gross), costAmount: r2(o.amount - o.gross),
+      });
+      row.byStore[code] = b;
+      totalByStore[code] = b;
+      for (const f of SALES) row[f] = r2(row[f] + b[f]);
+    }
+    groups.push({
+      name: old ? old.name : k, rows: [row], seasonal: false, seasonalByStore: {},
+      total: Object.assign({}, row), totalByStore,
+    });
+  }
+
+  const total = Object.assign({}, seasonTable.total || {}, zero());
+  for (const f of SALES) total[f] = r2(groups.reduce((s, g) => s + (Number(g.total[f]) || 0), 0));
+  const totalByStore = {};
+  for (const [code, o] of Object.entries((seasonTable.total && seasonTable.total.byStore) || {})) {
+    totalByStore[code] = Object.assign({}, o, zero());
+  }
+  for (const g of groups) {
+    for (const [code, o] of Object.entries(g.totalByStore || {})) {
+      const t = totalByStore[code] || (totalByStore[code] = zero());
+      for (const f of SALES) t[f] += Number(o[f]) || 0;
+    }
+  }
+  for (const o of Object.values(totalByStore)) for (const f of SALES) o[f] = r2(o[f]);
+  total.byStore = totalByStore;
+  return Object.assign({}, seasonTable, { groups, total });
+}
+
+/** 中类下钻明细对齐首页大类金额：RptSaleSummaryAnalysis 与首页类别占比存在口径差，按大类等比校准 */
+function alignSubcatsToHome(rangeKey, cats) {
+  const p = PORTAL_STANDALONE && homePayloads.get(rangeKey);
+  if (!p || !cats || typeof cats !== 'object') return cats;
+  const norm = (s) => String(s || '').replace(/\s+/g, '').trim();
+  const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+  const home = new Map();
+  for (const c of (p.categories || [])) {
+    const k = norm(c.name);
+    const o = home.get(k) || { amount: 0, qty: 0, gross: 0, byStore: {} };
+    for (const [code, v] of Object.entries(c.byStore || {})) {
+      const b = o.byStore[code] || { amount: 0, qty: 0, gross: 0 };
+      b.amount += Number(v.amount) || 0;
+      b.qty += Number(v.qty) || 0;
+      b.gross += Number(v.gross) || 0;
+      o.byStore[code] = b;
+    }
+    home.set(k, o);
+  }
+  // 门店总额与类别占比的尾差补进「未分类」，与类别库存表口径一致
+  const tenantTotal = new Map();
+  for (const t of (p.tenants || [])) tenantTotal.set(String(t.tenantCode), Number(t.saleAmount) || 0);
+  const catSum = new Map();
+  for (const o of home.values()) {
+    for (const [code, b] of Object.entries(o.byStore)) catSum.set(code, (catSum.get(code) || 0) + b.amount);
+  }
+  for (const [code, amt] of tenantTotal) {
+    const diff = amt - (catSum.get(code) || 0);
+    if (Math.abs(diff) > 0.01) {
+      if (!home.has('未分类')) home.set('未分类', { amount: 0, qty: 0, gross: 0, byStore: {} });
+      const o = home.get('未分类');
+      const b = o.byStore[code] || { amount: 0, qty: 0, gross: 0 };
+      b.amount += diff;
+      o.byStore[code] = b;
+    }
+  }
+  // 直接用 byStore 汇总出大类权威值
+  for (const [k, o] of home) {
+    o.amount = 0; o.qty = 0; o.gross = 0;
+    for (const b of Object.values(o.byStore)) {
+      o.amount += b.amount; o.qty += b.qty; o.gross += b.gross;
+    }
+  }
+  const out = {};
+  for (const [name, subs] of Object.entries(cats)) {
+    const target = home.get(norm(name));
+    if (!target || !Array.isArray(subs) || !subs.length) { out[name] = subs; continue; }
+    const cur = subs.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+    const k = cur > 0 ? target.amount / cur : 0;
+    out[name] = subs.map(x => {
+      const amount = r2((Number(x.amount) || 0) * k);
+      const qty = r2((Number(x.qty) || 0) * k);
+      const gross = r2((Number(x.gross) || 0) * k);
+      const byStore = {};
+      for (const [code, b] of Object.entries(x.byStore || {})) {
+        byStore[code] = {
+          amount: r2((Number(b.amount) || 0) * k),
+          qty: r2((Number(b.qty) || 0) * k),
+          gross: r2((Number(b.gross) || 0) * k),
+        };
+      }
+      return Object.assign({}, x, { amount, qty, gross, byStore, grossRate: amount > 0 ? r2(gross / amount * 100) : 0 });
+    });
+  }
+  // 首页有金额但中类明细完全缺失的大类，补一条汇总行，避免展开空白
+  for (const [k, target] of home) {
+    if (out[k] || Object.keys(out).some(n => norm(n) === k) || target.amount <= 0) continue;
+    out[target.name || k] = [{
+      name: '未细分', amount: r2(target.amount), qty: r2(target.qty), gross: r2(target.gross),
+      grossRate: target.amount > 0 ? r2(target.gross / target.amount * 100) : 0,
+      byStore: target.byStore,
+    }];
+  }
+  return out;
+}
+
+/**
  * 大类 × 门店排名：返回每个大类下各门店的销售额，供主页做「同类目门店排名」。
  * 只读本地快照 / 交易报表归档，绝不联网，避免为了看一次排名去压收银后台。
  */
@@ -1059,25 +1404,44 @@ function portalRankOf(range) {
 }
 
 async function refreshYearly(force = false, scope = '') {
-  const today = fetchPolicy.dayStr();
+  const now = new Date();
+  const today = fetchPolicy.dayStr(now);
+  const yd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterday = fetchPolicy.dayStr(yd);
   if (yearlyState.busy) return yearlyState.payload;
-  // 同一天已经抓过就直接复用（刷新策略：年度数据每天一次）
-  if (!force && yearlyState.payload && yearlyState.day === today) return yearlyState.payload;
+  const cachedDay = String(yearlyState.day || '');
+  // 缓存已覆盖到昨天或今天：没有新的完整自然日，零请求直接复用
+  if (!force && cachedDay >= yesterday) {
+    if (cachedDay !== today) { yearlyState.day = today; saveYearly(); }
+    return yearlyState.payload;
+  }
   const ALL = accounts();
   const ACCTS = scope ? ALL.filter(a => String(a.tenantCode) === String(scope)) : ALL;
   if (!ACCTS.length) return yearlyState.payload;
+  const base = loadYearlyDaily();
+  const curYear = now.getFullYear();
+  // 增量起点：历史月份永久复用本地缓存，只拉缓存日次日 ~ 昨天（通常只有昨天一天）
+  let beginStr = `${curYear}-01-01`;
+  if (cachedDay && cachedDay >= beginStr && cachedDay < yesterday
+      && yearlyState.payload && Number(yearlyState.payload.year) === curYear && base.length) {
+    const next = new Date(cachedDay + 'T00:00:00');
+    next.setDate(next.getDate() + 1);
+    beginStr = fetchPolicy.dayStr(next);
+  }
+  const endStr = yesterday;
   yearlyState.busy = true;
   const t0 = Date.now();
   try {
-    const results = await Promise.all(ACCTS.map(a => collectYearly(a)));
+    const results = await Promise.all(ACCTS.map(a => collectYearly(a, null, { beginStr, endStr })));
     // 跟主快照一个规矩：全军覆没要保留上一次的旧数据，不能把一片 0 当作有效结果写进去
     if (results.some(r => r && r.ok)) {
-      yearlyState.payload = buildYearly(results, { updatedAt: Date.now() });
+      const merged = mergeYearlyDaily(base, results);
+      yearlyState.payload = buildYearly(merged, { updatedAt: Date.now() });
       yearlyState.updatedAt = Date.now();
       yearlyState.day = today;
       saveYearly();
-      saveYearlyDaily(results);   // 顺带落盘「门店 × 日」明细：给每日 Excel 报表补漏用，零新增请求
-      log(`年度月度数据已更新 ${((Date.now() - t0) / 1000).toFixed(1)}s，累计销售额 ${yearlyState.payload.total.sale}`);
+      saveYearlyDaily(merged);   // 合并后的全量「门店 × 日」明细回写，供下一天增量与 Excel 补漏复用
+      log(`年度月度数据增量更新 ${beginStr}~${endStr}（${((Date.now() - t0) / 1000).toFixed(1)}s），累计销售额 ${yearlyState.payload.total.sale}`);
     } else {
       log('年度月度数据抓取全部失败，保留上一次结果');
     }
@@ -1282,8 +1646,8 @@ async function runDoctor() {
   add('计划任务', schOk, schDetail, schOk ? '' : '开机自启可能设不上；可手动把 exe 快捷方式放进「启动」文件夹');
 
   // 9. 外网到思迅
-  const netR = await netProbe('passport2.example.com');
-  add('思迅服务器', netR.ok, netR.detail, netR.ok ? '' : '检查这台电脑能否上网、是否被防火墙拦了 example.com');
+  const netR = await netProbe('passport2.td365.com.cn');
+  add('思迅服务器', netR.ok, netR.detail, netR.ok ? '' : '检查这台电脑能否上网、是否被防火墙拦了 td365.com.cn');
 
   const bad = items.filter(i => !i.ok);
   return { ok: bad.length === 0, items, version: APP_VERSION, build: BUILD,
@@ -1688,7 +2052,7 @@ const server = http.createServer((req, res) => {
     const range = u.searchParams.get('range') || 'today';
     const store = u.searchParams.get('store') || 'all';
     portalAllSubcatsOf(range, store, portalRangeOf, accounts)
-      .then(data => sendJson(res, data))
+      .then(data => sendJson(res, Object.assign({}, data, { cats: alignSubcatsToHome(range, data.cats) })))
       .catch(e => sendJson(res, { ok: false, error: e.message }, 500));
     return;
   }
@@ -1711,6 +2075,39 @@ const server = http.createServer((req, res) => {
     return sendJson(res, {
       ok, status: ok ? 'ok' : 'empty', range: rangeKey,
       payload: ok ? rec.payload : null, updatedAt: rec ? rec.updatedAt : 0,
+    });
+  }
+  // ---------------- 季节库存（类别库存）只读通道 ----------------
+  // 主页「门店库存」tab 用：只读后台已落盘快照里的 seasonTable
+  // （大类 × 季节 × 库存量/库存本金 + 按门店 breakdown），与 /api/portal-data 完全一样：
+  // 不触发任何联网抓取，快照缺失就照样返回 empty，前端显示「加载中」并等后台补数据。
+  // 单门店时用 projectStore 裁剪（并把该店不维护季节的大类合并成「不分季节」），
+  // 保证单店电脑上看不到别家店的库存。
+  if (u.pathname === '/api/season-stock') {
+    const rangeKey = PORTAL_RANGES.includes(u.searchParams.get('range')) ? u.searchParams.get('range') : 'today';
+    const store = u.searchParams.get('store') || '';
+    const scope = scopeOf(me) ? String(scopeOf(me)) : '';
+    const key = snapKey(rangeKey, scope);
+    let rec = snapshots.get(key) || loadCache(key);
+    // 独立主页的八档首页通道不含库存字段，退回本地快照（快照一定带 seasonTable）
+    if (!rec && PORTAL_STANDALONE && homePayloads.has(rangeKey)) {
+      const p = homePayloads.get(rangeKey);
+      rec = { payload: p, updatedAt: p.updatedAt, status: 'ok' };
+    }
+    const ok = !!(rec && rec.status === 'ok' && rec.payload && rec.payload.seasonTable);
+    // 销售字段统一校准到思迅首页口径（与销售总览、KPI、排名同源），库存字段沿用快照
+    const aligned = ok ? alignSeasonSalesToHome(rangeKey, rec.payload.seasonTable) : null;
+    const full = ok ? (store
+      ? projectStore(Object.assign({}, rec.payload, { seasonTable: aligned }), store)
+      : { seasonTable: aligned }) : null;
+    return sendJson(res, {
+      ok: !!ok,
+      status: ok ? 'ok' : (rec ? 'empty' : 'missing'),
+      range: rangeKey,
+      store: store || '',
+      updatedAt: rec ? rec.updatedAt : 0,
+      // 只下发 seasonTable，避免把整份快照（含销售明细）再发一遍
+      seasonTable: ok ? full.seasonTable : null,
     });
   }
   if (u.pathname === '/api/portal-yearly') {
@@ -1933,7 +2330,7 @@ const server = http.createServer((req, res) => {
           const cached = JSON.parse(fs.readFileSync(sf, 'utf8'));
           if (cached && cached.siteHost && Array.isArray(cached.cookies) && cached.cookies.length) {
             cached.cookies = cached.cookies.map(c => Array.isArray(c)
-              ? { name: c[0], value: c[1], domain: '.example.com', path: '/' }
+              ? { name: c[0], value: c[1], domain: '.td365.com.cn', path: '/' }
               : c);
             opened = await openLoggedInPage(cached);
             usedCache = true;
@@ -1957,8 +2354,8 @@ const server = http.createServer((req, res) => {
       const msg = String(e && e.message || e);
       // 登录失败（密码错/风控/验证码）：不再静默返回，而是打开官方登录页，
       // 让用户手动输入三要素与验证码，正常登录一次；随后再点门店即可进入后台。
-      try { openLoginPage(); log('已打开官方登录页：https://passport2.example.com/Account/Login#'); } catch (_) { }
-      return sendJson(res, { ok: false, error: '登录被拒：' + msg + '。已为您打开官方登录页（passport2.example.com/Account/Login#），请重新输入商户ID、账号、密码并完成验证码登录一次，再回来点门店进入后台。' }, 500);
+      try { openLoginPage(); log('已打开官方登录页：https://passport2.td365.com.cn/Account/Login#'); } catch (_) { }
+      return sendJson(res, { ok: false, error: '登录被拒：' + msg + '。已为您打开官方登录页（passport2.td365.com.cn/Account/Login#），请重新输入商户ID、账号、密码并完成验证码登录一次，再回来点门店进入后台。' }, 500);
     });
     return;
   }
@@ -1974,10 +2371,38 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/report-dir' && req.method === 'POST') {
     const dir = dailyXlsx.outDir(DATA_DIR);
     try {
+      try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { }
       if (IS_SEA) {
-        // explorer.exe 打开成功也常返回非零退出码，所以不判断返回码，只保证进程已拉起
-        const child = spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore', windowsHide: true });
-        child.unref();
+        // 打开文件夹主路径改用 cmd /c start "" <dir>（ShellExecute 交给桌面外壳）：
+        // 提权/高完整性进程里直接 spawn explorer.exe 会被 UIPI 拒绝（退出码 5，窗口出不来看不到），
+        // 而 ShellExecute 能可靠还原并置前已打开的目录窗口；explorer 直启与浏览器标签仅作兜底。
+        const win = process.env.SystemRoot || 'C:\\Windows';
+        const explorer = path.join(win, 'explorer.exe');
+        const cmdPath = path.join(win, 'System32', 'cmd.exe');
+        const noWin = { stdio: 'ignore', windowsHide: false };
+        const name = path.basename(dir);
+        const okCode = (code) => code === 0 || code === 1;
+        const geomFile = path.join(DATA_DIR, 'report-dir-window.json');
+        const openVia = (label, makeChild, next) => {
+          try {
+            const c = makeChild();
+            log('打开报表目录（' + label + '）：' + dir);
+            c.once('error', (err) => next && next(label + ' 启动失败：' + err.message));
+            c.once('exit', (code) => { if (!okCode(code) && next) next(label + ' 退出码 ' + code); });
+            c.unref();
+          } catch (e) { if (next) next(label + ' 异常：' + e.message); }
+        };
+        // 注意：dir 不要手动加引号，Node spawn 会按 Windows 规则自动转义；
+        // 手动加引号会变成 \" 导致 cmd start 直接失败且不建窗口。
+        // 用户要求只开 Windows 资源管理器，不做浏览器标签兜底。
+        openVia('cmd start', () => spawn(cmdPath, ['/c', 'start', '', dir], noWin), (why) => {
+          log('报表目录打开方式降级：' + why);
+          openVia('explorer', () => spawn(explorer, [dir], noWin), (why2) => {
+            log('报表目录打开失败：' + why2);
+          });
+        });
+        // 整形脚本并行启动：快速整形置前 + 独立采样记忆位置
+        positionExplorerWindow(name, geomFile, null);
       }
       return sendJson(res, { ok: true, dir });
     } catch (e) {
