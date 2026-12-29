@@ -510,8 +510,8 @@ function setYearDetail(d) {
  * 年度销售柱状图（与本周/本月同排的第 4 卡）：
  * 年度总额直接取八档「本年」实时汇总，与今日主卡的「本年累计」严格同源一致；
  * 历史月份复用本地年度缓存，当前月 = 年度总额 - 历史月份合计，不额外联网重拉全年。
- * 每根柱子下方直接标当月销售金额，底部一行给出当月销售数量、利润与利润率，
- * 鼠标悬停某根柱子即切换到该月明细。
+ * 每根柱子下方直接标当月销售金额，金额行右侧默认给出全年合计的数量、利润与利润率，
+ * 鼠标悬停某根柱子即临时切换到该月明细，移开后恢复全年合计。
  */
 function renderYearChart() {
   const bars = $('yearBars');
@@ -531,6 +531,17 @@ function renderYearChart() {
   const hasYear = yearTotal > 0;
   const total = hasYear ? yearTotal : ((y && y.total && Number(y.total.sale)) || 0);
   const lastTotal = (yLast && yLast.total && Number(yLast.total.sale)) || 0;
+  // 右上角数量/利润/利润率默认显示全年合计（与年度总额同源，来自八档「本年」官方汇总）；
+  // 悬停某根柱子时才临时切换为当月明细，移开后恢复全年。
+  const yearQty = sumOf('thisYear', 'saleQty');
+  const yearProfit = sumOf('thisYear', 'grossProfit');
+  const yearDetail = (hasYear || y) ? {
+    qty: hasYear ? yearQty : ((y && y.total && Number(y.total.qty)) || 0),
+    profit: hasYear ? yearProfit : ((y && y.total && Number(y.total.profit)) || 0),
+    rate: hasYear
+      ? (total > 0 ? Number((yearProfit / total * 100).toFixed(2)) : 0)
+      : ((y && y.total && Number(y.total.rate)) || 0),
+  } : null;
 
   // 缓存里的每月明细：金额 / 数量 / 利润 / 利润率
   const byM = new Map();
@@ -628,7 +639,7 @@ function renderYearChart() {
     tipEl.style.left = left + 'px';
     tipEl.style.top = top + 'px';
   };
-  setYearDetail(months[curMonth - 1]);
+  setYearDetail(yearDetail);
   bars.onmouseover = (e) => {
     const el = e.target.closest ? e.target.closest('.yc-bar') : null;
     if (!el) return;
@@ -640,9 +651,9 @@ function renderYearChart() {
     if (!el) return;
     if (el.contains(e.relatedTarget)) return;
     hideTip();
-    setYearDetail(months[curMonth - 1]);
+    setYearDetail(yearDetail);
   };
-  bars.onmouseleave = () => { hideTip(); setYearDetail(months[curMonth - 1]); };
+  bars.onmouseleave = () => { hideTip(); setYearDetail(yearDetail); };
   alignYearHead();
 }
 
