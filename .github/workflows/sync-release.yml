@@ -1,0 +1,33 @@
+name: sync-release-v1972
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-release.yml'
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download assets from Gitee
+        run: |
+          curl -fL --retry 3 "https://gitee.com/kemabo/wangzi-home/releases/download/v1.9.72/wangzi-home-v1.9.72-upgrade.zip" -o wangzi-home-v1.9.72-upgrade.zip
+          curl -fL --retry 3 "https://gitee.com/kemabo/wangzi-home/releases/download/v1.9.72/version.json" -o version.json
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          v1.9.72 build 2026-12-29
+
+          年度销售卡右上角「数量 / 利润 / 利润率」默认显示全年合计（与年度总额同源，取八档「本年」官方汇总的 saleQty 与 grossProfit，利润率 = 利润 ÷ 年销售额），不再误显示为当前单月；鼠标悬停某根月份柱子时临时切换为该月明细，移开后恢复全年合计；静态资源版本同步升到 v1.9.72。
+
+          升级包：wangzi-home-v1.9.72-upgrade.zip（含新版主程序 exe，exe 位于压缩包根目录）
+          EOF
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.9.72 -R kemabo/wangzi-dash \
+            --title "王子鞋服经营主页 v1.9.72" \
+            --notes-file notes.md \
+            wangzi-home-v1.9.72-upgrade.zip version.json
