@@ -1,0 +1,33 @@
+name: sync-release-v1987
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-release.yml'
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download assets from Gitee
+        run: |
+          curl -fL --retry 3 "https://gitee.com/kemabo/wangzi-home/releases/download/v1.9.87/wangzi-home-v1.9.87-upgrade.zip" -o wangzi-home-v1.9.87-upgrade.zip
+          curl -fL --retry 3 "https://gitee.com/kemabo/wangzi-home/releases/download/v1.9.87/version.json" -o version.json
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          v1.9.87 build 2026-12-30
+
+          销售总览「门店」列：柱条采用方案 B 蓝色渐层并调浅一档（#5e9de1→#4985c9，左浅右深），柱长仍按金额真实比例；店名为微软雅黑加粗（Microsoft YaHei 900 / 13px / 深墨蓝 #142a52），在 900 基础上加 0.2px 同色描边做轻微加粗（无发光、无文字阴影），独立置顶不受柱宽影响；排名块与第一名橙金底色不变；静态资源版本同步升到 v1.9.87。
+
+          升级包：wangzi-home-v1.9.87-upgrade.zip（含新版主程序 exe，exe 位于压缩包根目录）
+          EOF
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.9.87 -R kemabo/wangzi-dash \
+            --title "王子鞋服经营主页 v1.9.87" \
+            --notes-file notes.md \
+            wangzi-home-v1.9.87-upgrade.zip version.json
