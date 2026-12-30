@@ -5,7 +5,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", system-ui, sans-serif;
   background: #f1f3f7;
   color: #1f2937;
   display: flex;
@@ -321,7 +321,7 @@ body {
 /* 面板撑满主区高度：表头固定在上方，表格主体是唯一滚动区，合计栏单独一块钉在面板底部
    （配合下方 legend），门店少时合计栏落在面板底边不留白边，门店多时滚动门店列表合计栏不动。 */
 .table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
-.sales-table { width: 100%; min-width: 980px; border-collapse: collapse; table-layout: fixed; }
+.sales-table { width: 100%; min-width: 1014px; border-collapse: collapse; table-layout: fixed; }
 .sales-table th, .sales-table td {
   border-bottom: 1px solid #eef1f6; padding: 10px 3px;
   text-align: center; font-size: 12.5px;
@@ -364,14 +364,34 @@ body {
 .h-prev { background: #f2f4f8 !important; color: #3d5a86 !important; }
 .h-year { background: #f2f4f8 !important; color: #3d5a86 !important; }
 .h-last { background: #f2f4f8 !important; color: #3d5a86 !important; }
-.sales-table th.store-col { width: 186px; text-align: left; padding-left: 14px; }
-.sales-table td.store-cell { text-align: left; padding-left: 15px; font-weight: 600; color: var(--navy); }
+.sales-table th.store-col { width: 220px; text-align: left; padding-left: 14px; }
+.sales-table td.store-cell { text-align: left; padding: 8px 6px; font-weight: 600; color: var(--navy); }
 .sales-table tbody tr:hover td { background-color: #f7f9fc; }
+/* 门店列柱状条：柱长 = 当前排序档位金额 / 最高门店金额（真实比例，最长铺满该列）。
+   柱条仅作背景层，店名沿用原单层样式独立置顶，不受柱宽影响。 */
+.sales-table .sales-bar-out {
+  position: relative; width: 100%; height: 32px;
+  background: #eef1f6; border-radius: 6px; overflow: hidden;
+  display: flex; align-items: center;
+}
+.sales-table .sales-bar-in {
+  position: absolute; left: 0; top: 0; height: 100%; min-width: 0;
+  border-radius: 6px; background: linear-gradient(90deg, #5e9de1 0%, #4985c9 100%);
+  z-index: 0;
+}
+.sales-bar-label { position: relative; z-index: 1; width: 100%; padding: 0 6px; }
+.sales-bar-label, .sales-bar-label .sl-name {
+  font-family: "Microsoft YaHei", "微软雅黑", sans-serif;
+}
+.sales-bar-label .sl-name {
+  font-size: 13px; font-weight: 900; color: var(--navy);
+  -webkit-text-stroke: 0.2px var(--navy);
+}
 .store-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sl-name { min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-rank {
   width: 17px; height: 17px; flex: 0 0 17px; border-radius: 5px;
-  background: #eef3fb; color: #6d84a6; font-size: 10px; font-weight: 800; font-style: normal;
+  background: rgba(20, 42, 82, .42); color: #eaf1fb; font-size: 10px; font-weight: 800; font-style: normal;
   display: flex; align-items: center; justify-content: center;
 }
 .row-rank.top { background: linear-gradient(140deg, #ffd479, #ff9f43); color: #57330a; }
@@ -415,7 +435,7 @@ body {
 .sales-table tfoot .cell-today .gp-inline { color: #ffd479; }
 .sales-table tfoot .delta.up { color: #8fe3cf; }
 .sales-table tfoot .delta.down { color: #ffb3a7; }
-.sales-table tfoot .store-cell { color: #fff; width: 186px; }
+.sales-table tfoot .store-cell { color: #fff; width: 220px; }
 .sales-table tfoot .cell-today { width: 128px; }
 .sum-label { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; }
 .sum-mark {
